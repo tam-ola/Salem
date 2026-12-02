@@ -4,6 +4,7 @@
 import { el } from './text.js';
 import * as icons from './icons.js';
 import { STAGES } from '../progress.js';
+import { tabbar } from './tabbar.js';
 
 const GARDEN_MAX = 24;
 
@@ -16,14 +17,21 @@ function greeting(t) {
 }
 
 export function renderToday(root, props) {
-  const { now, held, plants, streak, plan, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onSettings } = props;
+  const { now, held, known, plants, streak, plan, focus, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onGraduate, onStopFocus, go } = props;
 
-  const header = el('div', { class: 'row2' },
-    el('h1', { class: 'display greet' }, greeting(now)),
-    el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Settings', onclick: onSettings }, icons.gear()));
+  const header = el('h1', { class: 'display greet' }, greeting(now));
 
   const heldBlock = el('div', { class: 'held' }, el('b', {}, String(held)),
-    el('span', { class: 'muted' }, held === 1 ? 'verse held' : 'verses held', el('br'), 'for 30 days or more'));
+    el('span', { class: 'muted' }, held === 1 ? 'verse held' : 'verses held', el('br'), 'for 30 days or more',
+      known ? el('span', { class: 'known-note' }, el('br'), `and ${known} you already knew`) : null));
+
+  const focusCard = focus.ids.length ? card(null,
+    el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'Focus'), el('span', { class: 'mini' }, icons.target(14), focus.ids.length)),
+    el('p', {}, focus.label),
+    el('p', { class: 'muted small' }, 'Focused verses get most of each session. When they feel solid, take the check: type each one from memory.'),
+    el('div', { class: 'row-buttons' },
+      focus.learned ? el('button', { class: 'ghost', type: 'button', onclick: onGraduate }, 'Check if they’re ready') : el('span', { class: 'muted small' }, 'Learn them first, then take the check.'),
+      el('button', { class: 'ghost plain', type: 'button', onclick: onStopFocus }, 'Stop focusing'))) : null;
 
   // Today
   let primary;
@@ -36,6 +44,7 @@ export function renderToday(root, props) {
     primary = { label: 'Start check-in', onclick: onStart };
   } else if (plan.steps.length) {
     const rows = [];
+    if (plan.focusItems) rows.push(row('Focus', el('b', {}, `${plan.focusItems} verse${plan.focusItems > 1 ? 's' : ''}`)));
     for (const ref of plan.newRefs) rows.push(row('New verse', el('b', { class: 'serif' }, ref)));
     if (plan.practice) rows.push(row('Practice', el('b', {}, `${plan.practice} verse${plan.practice > 1 ? 's' : ''}`)));
     const minutes = Math.max(2, Math.round(plan.steps.length / 3));
@@ -61,20 +70,20 @@ export function renderToday(root, props) {
   // Garden
   const shown = plants.slice(0, GARDEN_MAX);
   const garden = shown.length
-    ? el('div', { class: 'garden' }, ...shown.map((p) => el('figure', { title: `${p.ref}: ${STAGES[p.stage]}` }, icons.plant(p.stage, 34), el('figcaption', {}, p.short))))
+    ? el('div', { class: 'garden' }, ...shown.map((p) => el('figure', { title: `${p.ref}: ${p.known ? 'already known' : STAGES[p.stage]}` }, p.known ? icons.known(34) : icons.plant(p.stage, 34), el('figcaption', {}, p.short))))
     : el('p', { class: 'muted' }, 'Your first seeds go in today.');
   const gardenCard = card(null,
     el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'Your garden'), plants.length ? el('span', { class: 'muted small' }, `${plants.length} verse${plants.length > 1 ? 's' : ''}`) : null),
     garden,
     plants.length > GARDEN_MAX ? el('p', { class: 'muted small' }, `and ${plants.length - GARDEN_MAX} more`) : null,
-    el('p', { class: 'legend muted small' }, ...STAGES.map((s, i) => el('span', {}, icons.plant(i, 18), s))));
+    el('p', { class: 'legend muted small' }, ...STAGES.map((s, i) => el('span', {}, icons.plant(i, 18), s)), el('span', {}, icons.known(18), 'known')));
 
-  const main = el('main', { class: 'scroll home' }, header, heldBlock, todayCard, streakCard, gardenCard);
+  const main = el('main', { class: 'scroll home' }, header, heldBlock, todayCard, focusCard, streakCard, gardenCard);
   if (degraded) main.append(el('p', { class: 'warning', role: 'status' }, 'This browser is not letting the app save, so progress will be lost when the tab closes. A private window is the usual cause.'));
   if (clockNote) main.append(el('p', { class: 'muted small center' }, clockNote));
 
   const button = primary ? el('button', { class: 'btn', type: 'button', onclick: primary.onclick }, primary.label) : el('button', { class: 'btn', type: 'button', disabled: true }, 'All done for now');
-  root.replaceChildren(el('div', { class: 'screen' }, main, el('footer', { class: 'actions' }, el('div', { class: 'helpers hidden' }), button)));
+  root.replaceChildren(el('div', { class: 'screen has-tabs' }, main, el('footer', { class: 'actions with-tabs' }, button), tabbar('today', go)));
 }
 
 function card(title, ...children) {

@@ -3,14 +3,15 @@
 // in-memory store for the rest of the visit and says so. See SPEC.md §3.3, §13.
 
 const DB_NAME = 'verses';
-const DB_VERSION = 1;
-export const SCHEMA_VERSION = 1;
+const DB_VERSION = 2; // 2 adds userVerses (verses the user added from the full Bible)
+export const SCHEMA_VERSION = 2;
 
 const STORES = {
   cards: { keyPath: 'id' },
   verseMeta: { keyPath: 'verseId' },
   sessions: { keyPath: 'id', autoIncrement: true },
   settings: { keyPath: 'key' },
+  userVerses: { keyPath: 'id' },
 };
 
 let db = null;
@@ -129,6 +130,16 @@ export function clear(storeName) {
 export const getCards = () => getAll('cards');
 export const putCards = (cards) => putAll('cards', cards);
 export const getMeta = () => getAll('verseMeta');
+export const getUserVerses = () => getAll('userVerses');
+export const putUserVerse = (verse) => put('userVerses', verse);
+
+// Merge a change into one verse's metadata record.
+export async function updateMeta(verseId, changes) {
+  const current = (await get('verseMeta', verseId)) ?? { verseId, addedAt: Date.now() };
+  const next = { ...current, ...changes };
+  await put('verseMeta', next);
+  return next;
+}
 export const addSession = (session) => putAll('sessions', [session]);
 export const getSessions = () => getAll('sessions');
 
@@ -149,7 +160,7 @@ export async function exportAll() {
 
 // Replaces all local state. The caller is responsible for the explicit confirm.
 export async function importAll(data) {
-  if (data?.schema_version !== SCHEMA_VERSION || typeof data.stores !== 'object') {
+  if (![1, SCHEMA_VERSION].includes(data?.schema_version) || typeof data.stores !== 'object') {
     throw new Error('Not a recognised export file');
   }
   for (const name of Object.keys(STORES)) {

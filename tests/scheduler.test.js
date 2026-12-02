@@ -130,19 +130,32 @@ const reviewCard = (verseId, dueAt, extra = {}) => ({
   state: 'review', interval: 7, ladderPos: 2, reps: 5, lastSeen: dueAt - 7 * S.DAY, due: dueAt, ...extra,
 });
 
-test(G, 'first session introduces the first two starter-path verses', async () => {
+test(G, 'first session introduces one of the owner\'s verses and one classic', async () => {
   const library = await loadLibrary();
   const ctx = S.makeContext({ library, cards: [] });
   const s = S.assembleSession(ctx, T0);
   equal(s.kind, 'daily');
-  equal(s.items.map((i) => i.card.verseId).sort(), library.starter_path.slice(0, 2).sort());
+  equal(s.items.map((i) => i.card.verseId).sort(), [library.starter_path[0], library.classic_path[0]].sort());
   assert(s.items.every((i) => i.isNew && i.card.skill === 'ref2text'));
 });
 
-test(G, 'classic path is used when selected', async () => {
+test(G, 'new verses alternate between the two paths, then the rest of the library mixed', async () => {
   const library = await loadLibrary();
-  const s = S.assembleSession(S.makeContext({ library, cards: [], settings: { path: 'classic' } }), T0);
-  equal(s.items.map((i) => i.card.verseId).sort(), library.classic_path.slice(0, 2).sort());
+  const order = S.newVerseOrder(library);
+  equal(order.slice(0, 4), [library.starter_path[0], library.classic_path[0], library.starter_path[1], library.classic_path[1]]);
+  equal(new Set(order).size, order.length, 'no repeats');
+  equal(order.length, library.verses.length, 'every verse has a place');
+  const byId = new Map(library.verses.map((v) => [v.id, v]));
+  const rest = order.slice(40).map((id) => byId.get(id).collection);
+  const switches = rest.slice(1).filter((c, i) => c !== rest[i]).length;
+  assert(switches > 100, `personal and public are mixed (${switches} switches)`);
+});
+
+test(G, 'verses the user added come first', async () => {
+  const library = await loadLibrary();
+  const added = { ...library.verses.find((v) => v.track === 'verse' && !library.starter_path.includes(v.id)), id: 'x-1-1', user_added: true, added_at: 5 };
+  const lib2 = { ...library, verses: [...library.verses, added] };
+  equal(S.newVerseOrder(lib2)[0], 'x-1-1');
 });
 
 test(G, 'daily new cap counts verses already introduced today', async () => {
@@ -150,7 +163,7 @@ test(G, 'daily new cap counts verses already introduced today', async () => {
   const first = S.createCard(library.starter_path[0], 'ref2text', T0 - 3600e3);
   const s = S.assembleSession(S.makeContext({ library, cards: [S.answerCard(first, { correct: true }, T0 - 3600e3)] }), T0);
   const fresh = s.items.filter((i) => i.isNew);
-  equal(fresh.map((i) => i.card.verseId), [library.starter_path[1]], 'one more today, not two');
+  equal(fresh.map((i) => i.card.verseId), [library.classic_path[0]], 'one more today, not two');
 });
 
 test(G, 'no new verses when more than 25 items are due', async () => {
@@ -189,20 +202,40 @@ test(G, 'reflection items never enter a session, even with cards due', async () 
   equal(many.length, 531 + 53, 'every verse and passage is reachable');
 });
 
-test(G, 'after the starter path, personal verses come before public ones', async () => {
+test(G, 'a verse marked as known leaves the rotation and does not use the daily allowance', async () => {
   const library = await loadLibrary();
-  const order = S.nextNewVerses(S.makeContext({ library, cards: [] }), 1000);
-  equal(order.slice(0, 20).map((v) => v.id), library.starter_path);
-  const rest = order.slice(20);
-  const firstPublic = rest.findIndex((v) => v.collection === 'public');
-  assert(rest.slice(firstPublic).every((v) => v.collection === 'public'), 'all personal first');
+  const [a, b] = [library.starter_path[0], library.classic_path[0]];
+  const card = S.answerCard(S.createCard(a, 'ref2text', T0 - 3600e3), { correct: true }, T0 - 3600e3);
+  const meta = [{ verseId: a, known: true }];
+  const ctx = S.makeContext({ library, cards: [card], meta });
+  equal(S.newVerseRoom(ctx, T0), 2, 'known verse introduced today does not count');
+  const s = S.assembleSession(ctx, T0 + 20 * S.MINUTE);
+  assert(!s.items.some((i) => i.card.verseId === a), 'known verse not drilled');
+  equal(s.items.filter((i) => i.isNew).map((i) => i.card.verseId).sort(), [b, library.starter_path[1]].sort());
+});
+
+test(G, 'focus mode: about 70% focused, the rest still ticks over, extra goes are practice', async () => {
+  const library = await loadLibrary();
+  const ids = library.verses.filter((v) => v.track === 'verse').slice(0, 20).map((v) => v.id);
+  const focusIds = ids.slice(0, 3);
+  const cards = ids.map((id) => reviewCard(id, focusIds.includes(id) ? T0 + 10 * S.DAY : T0 - S.DAY));
+  const s = S.assembleSession(S.makeContext({ library, cards, settings: { focusIds } }), T0);
+  const inFocus = s.items.filter((i) => focusIds.includes(i.card.verseId) && i.card.skill === 'ref2text');
+  assert(s.items.filter((i) => i.isNew).every((i) => focusIds.includes(i.card.verseId)), 'new reference cards only for focused verses');
+  equal(inFocus.length, 3, 'all focused verses appear although not due');
+  assert(inFocus.every((i) => i.practice), 'not-due focused cards are practice only');
+  equal(s.items.length, 12, 'others fill the remaining room');
+  const newOnes = S.assembleSession(S.makeContext({ library, cards: [], settings: { focusIds: [ids[5], ids[9]] } }), T0);
+  equal(newOnes.items.map((i) => i.card.verseId).sort(), [ids[5], ids[9]].sort(), 'new verses come only from the focus');
+  const grad = S.assembleGraduation(S.makeContext({ library, cards, settings: { focusIds } }));
+  equal(grad.items.map((i) => i.card.verseId).sort(), [...focusIds].sort());
 });
 
 test(G, 'archived verses are skipped and do not break progression', async () => {
   const library = await loadLibrary();
   const meta = [{ verseId: library.starter_path[0], archived: true }];
   const order = S.nextNewVerses(S.makeContext({ library, cards: [], meta }), 2);
-  equal(order.map((v) => v.id), library.starter_path.slice(1, 3));
+  equal(order.map((v) => v.id), [library.classic_path[0], library.starter_path[1]]);
 });
 
 test(G, 'comeback check-in after 7+ days away with 10+ overdue', async () => {
@@ -253,4 +286,13 @@ test(G, 'exercise type follows state and interval', () => {
   equal(S.exerciseFor({ ...c, state: 'review', interval: 10 }), 'blanks60');
   equal(S.exerciseFor({ ...c, state: 'review', interval: 21 }), 'firstletter');
   equal(S.exerciseFor({ ...c, skill: 'book' }), 'refchoice');
+});
+
+test('store', 'a missing setting returns its default; saved values round-trip', async () => {
+  const store = await import('../src/store.js');
+  await store.open();
+  equal(await store.getSetting('test-missing-key', 'fallback'), 'fallback');
+  await store.setSetting('test-key', 1.15);
+  equal(await store.getSetting('test-key', 1), 1.15);
+  equal(await store.get('cards', 'no-such-card'), undefined);
 });

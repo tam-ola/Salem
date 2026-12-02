@@ -26,6 +26,7 @@ export const EXTRA_PRACTICE_SIZE = 6;
 export const COMEBACK_GAP_DAYS = 7;
 export const COMEBACK_MIN_OVERDUE = 10;
 export const COMEBACK_SIZE = 8;
+export const FOCUS_SHARE = 0.7;
 
 export const SKILLS = ['ref2text', 'text2ref', 'book'];
 const DRILL_TRACKS = new Set(['verse', 'passage']); // `reflection` is excluded
@@ -202,21 +203,26 @@ export function makeContext({ library, cards, meta = [], settings = {} }) {
     cardById,
     cards,
     settings: {
-      path: 'starter',
       skills: SKILLS,
       dailyNewCap: DAILY_NEW_CAP,
-      preferPersonal: true,
-      activeThemes: [],
+      focusIds: [], // verse ids in focus or subject mode (§8)
+      exclude: [], // verse ids not to offer as new (already in this session)
       ...settings,
     },
   };
 }
 
+// A verse leaves the drill rotation when it is a long read, archived, or the
+// user has said they already know it. Its cards are kept, so putting it back
+// restores its history.
 function verseIsDrillable(ctx, verseId) {
   const v = ctx.verseById.get(verseId);
   if (!v || !DRILL_TRACKS.has(v.track)) return false; // explicit reflection exclusion
-  return !ctx.metaById.get(verseId)?.archived;
+  const m = ctx.metaById.get(verseId);
+  return !m?.archived && !m?.known;
 }
+
+export const isKnown = (ctx, verseId) => !!ctx.metaById.get(verseId)?.known;
 
 function cardIsEligible(ctx, card) {
   return !card.retired && ctx.settings.skills.includes(card.skill) && verseIsDrillable(ctx, card.verseId);
@@ -226,31 +232,52 @@ const isToday = (t, now) => t != null && t >= startOfDay(now) && t < startOfDay(
 
 // ---------------------------------------------------------------- new material
 
-// Next verses to introduce, in unlock order (§4.4).
-export function nextNewVerses(ctx, count) {
-  if (count <= 0) return [];
-  const { library, settings, cardById } = ctx;
-  const path = settings.path === 'classic' ? library.classic_path : library.starter_path;
-  const onPath = new Set(path);
-  const themes = new Set(settings.activeThemes);
-  const themeOk = (v) => {
-    if (!themes.size) return true;
-    const tags = ctx.metaById.get(v.id)?.themesOverride ?? v.themes;
-    return tags.some((t) => themes.has(t));
-  };
-  const rest = library.verses.filter((v) => !onPath.has(v.id) && themeOk(v));
-  if (settings.preferPersonal) {
-    rest.sort((a, b) => (a.collection === 'personal' ? 0 : 1) - (b.collection === 'personal' ? 0 : 1));
-  } // Array.prototype.sort is stable, so canonical order holds within each group.
-
+// Alternate two lists, dropping repeats: a, b, a, b, ...
+export function interleave(a, b) {
   const out = [];
-  for (const v of [...path.map((id) => ctx.verseById.get(id)), ...rest]) {
-    if (out.length >= count) break;
-    if (!v || cardById.has(cardId(v.id, 'ref2text'))) continue;
-    if (!verseIsDrillable(ctx, v.id)) continue;
-    out.push(v);
+  const seen = new Set();
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    for (const x of [a[i], b[i]]) {
+      if (x != null && !seen.has(x)) { seen.add(x); out.push(x); }
+    }
   }
   return out;
+}
+
+// The order new verses are offered in (§4.4, revised in §17):
+//   1. verses the user added themselves, oldest first
+//   2. the two starter paths, mixed: one of the owner's, one of the classics
+//   3. the rest of the library, personal and public mixed, in Bible order
+export function newVerseOrder(library) {
+  const added = library.verses.filter((v) => v.user_added).sort((a, b) => (a.added_at ?? 0) - (b.added_at ?? 0)).map((v) => v.id);
+  const path = interleave(library.starter_path, library.classic_path);
+  const placed = new Set([...added, ...path]);
+  const rest = library.verses.filter((v) => !placed.has(v.id));
+  const mixed = interleave(rest.filter((v) => v.collection !== 'public').map((v) => v.id), rest.filter((v) => v.collection === 'public').map((v) => v.id));
+  return [...added, ...path, ...mixed];
+}
+
+// Next verses to introduce. In focus mode only focused verses are offered.
+export function nextNewVerses(ctx, count) {
+  if (count <= 0) return [];
+  const exclude = new Set(ctx.settings.exclude);
+  const focus = ctx.settings.focusIds.length ? new Set(ctx.settings.focusIds) : null;
+  ctx.order ??= newVerseOrder(ctx.library);
+  const out = [];
+  for (const id of ctx.order) {
+    if (out.length >= count) break;
+    if (exclude.has(id) || (focus && !focus.has(id))) continue;
+    if (ctx.cardById.has(cardId(id, 'ref2text')) || !verseIsDrillable(ctx, id)) continue;
+    out.push(ctx.verseById.get(id));
+  }
+  return out;
+}
+
+// How many more new verses may start today. Verses marked as known do not
+// use up the allowance, so a known verse can be replaced straight away.
+export function newVerseRoom(ctx, now) {
+  const today = ctx.cards.filter((c) => c.skill === 'ref2text' && isToday(c.introducedAt, now) && !isKnown(ctx, c.verseId)).length;
+  return Math.max(0, ctx.settings.dailyNewCap - today);
 }
 
 // Reference skills are staged: `book` once ref2text reaches review, then
@@ -298,8 +325,9 @@ export function isComeback(ctx, now, lastSessionAt) {
 }
 
 // Build one session. Returns { kind, items } where each item is
-// { card, isNew } — `card` is the current card, or a freshly created one for
-// new material (persist it only once answered).
+// { card, isNew, practice } — `card` is the current card, or a freshly created
+// one for new material (persist it only once answered). `practice` items are
+// extra goes at focused verses that are not due; they never reschedule.
 export function assembleSession(ctx, now, { lastSessionAt = null, seed = dayKey(now) } = {}) {
   const today = startOfDay(now);
   const rand = seededRandom(`session:${seed}`);
@@ -317,41 +345,74 @@ export function assembleSession(ctx, now, { lastSessionAt = null, seed = dayKey(
 
   const picked = [];
   const seen = new Set();
-  const take = (cards, limit = Infinity) => {
+  const take = (cards, limit = Infinity, cap = SESSION_SIZE, extra = {}) => {
     let n = 0;
     for (const card of cards) {
-      if (picked.length >= SESSION_SIZE || n >= limit) break;
+      if (picked.length >= cap || n >= limit) break;
       if (seen.has(card.id)) continue;
       seen.add(card.id);
-      picked.push({ card, isNew: false });
+      picked.push({ card, isNew: false, ...extra });
       n++;
     }
   };
+  const overdue = due.filter((c) => c.state === 'review' && c.due < today).sort(byDue);
+  const dueToday = due.filter((c) => c.state === 'review' && c.due >= today).sort(byDue);
+  const learning = due.filter((c) => c.state === 'learning').sort(byDue);
 
-  // 1. Overdue reviews, most overdue first, at most 8.
-  take(due.filter((c) => c.state === 'review' && c.due < today).sort(byDue), MAX_OVERDUE);
-  // 2. Reviews due today.
-  take(due.filter((c) => c.state === 'review' && c.due >= today).sort(byDue));
-  // 3. Learning steps that have elapsed.
-  take(due.filter((c) => c.state === 'learning').sort(byDue));
-
-  // 4. New material, only when the backlog is small.
-  if (due.length <= BACKLOG_GATE) {
-    const introducedToday = (skillFilter) =>
-      ctx.cards.filter((c) => skillFilter(c.skill) && isToday(c.introducedAt, now)).length;
-    const room = () => SESSION_SIZE - picked.length;
-
-    const verseRoom = Math.min(ctx.settings.dailyNewCap - introducedToday((s) => s === 'ref2text'), room());
-    for (const v of nextNewVerses(ctx, verseRoom)) {
+  const addNew = (cap, only = () => true) => {
+    if (due.length > BACKLOG_GATE) return;
+    const room = () => cap - picked.length;
+    for (const v of nextNewVerses(ctx, Math.min(newVerseRoom(ctx, now), room()))) {
       picked.push({ card: createCard(v.id, 'ref2text', now), isNew: true });
     }
-    const skillRoom = Math.min(ctx.settings.dailyNewCap - introducedToday((s) => s !== 'ref2text'), room());
-    for (const p of pendingSkillCards(ctx).slice(0, Math.max(0, skillRoom))) {
+    const skillsToday = ctx.cards.filter((c) => c.skill !== 'ref2text' && isToday(c.introducedAt, now)).length;
+    const skillRoom = Math.min(ctx.settings.dailyNewCap - skillsToday, room());
+    for (const p of pendingSkillCards(ctx).filter((x) => only(x.verseId)).slice(0, Math.max(0, skillRoom))) {
       picked.push({ card: createCard(p.verseId, p.skill, now), isNew: true });
     }
+  };
+
+  const focus = new Set(ctx.settings.focusIds);
+  if (focus.size) {
+    // Focus mode (§8): about 70% focused verses; everything else keeps ticking
+    // over in the remaining slots.
+    const focusCap = Math.round(SESSION_SIZE * FOCUS_SHARE);
+    const inFocus = (c) => focus.has(c.verseId);
+    take(overdue.filter(inFocus), MAX_OVERDUE, focusCap);
+    take(dueToday.filter(inFocus), Infinity, focusCap);
+    take(learning.filter(inFocus), Infinity, focusCap);
+    addNew(focusCap, (id) => focus.has(id));
+    const extra = ctx.cards
+      .filter((c) => inFocus(c) && c.skill === 'ref2text' && cardIsEligible(ctx, c) && c.state !== 'new' && !seen.has(c.id))
+      .sort(byDue);
+    take(extra, Infinity, focusCap, { practice: true });
+    const rest = (c) => !inFocus(c);
+    take(overdue.filter(rest), MAX_OVERDUE);
+    take(dueToday.filter(rest));
+    take(learning.filter(rest));
+    return { kind: 'daily', items: shuffle(picked, rand) };
   }
 
+  // 1. Overdue reviews, most overdue first, at most 8.
+  take(overdue, MAX_OVERDUE);
+  // 2. Reviews due today.
+  take(dueToday);
+  // 3. Learning steps that have elapsed.
+  take(learning);
+  // 4. New material, only when the backlog is small.
+  addNew(SESSION_SIZE);
+
   return { kind: 'daily', items: shuffle(picked, rand) };
+}
+
+// Focus graduation (§8): a type-from-memory check of just the focused verses
+// that have been learned at all.
+export function assembleGraduation(ctx) {
+  const focus = new Set(ctx.settings.focusIds);
+  const items = ctx.cards
+    .filter((c) => c.skill === 'ref2text' && focus.has(c.verseId) && c.state !== 'new' && cardIsEligible(ctx, c))
+    .map((card) => ({ card, isNew: false }));
+  return { kind: 'graduation', items };
 }
 
 // Optional practice from held verses when a session is short (§4.5).

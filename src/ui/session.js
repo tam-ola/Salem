@@ -6,13 +6,14 @@ import { el } from './text.js';
 import * as icons from './icons.js';
 import * as store from '../store.js';
 import { answerCard, retirements } from '../scheduler.js';
-import { withRepeat } from '../sessionplan.js';
+import { withRepeat, replaceVerse } from '../sessionplan.js';
 import { stageOf, STAGES } from '../progress.js';
 import * as meet from '../exercises/meet.js';
 import * as phrases from '../exercises/phrases.js';
 import * as wordbank from '../exercises/wordbank.js';
 import * as blanks from '../exercises/blanks.js';
 import * as refchoice from '../exercises/refchoice.js';
+import * as typecold from '../exercises/typecold.js';
 
 const POINTS = { first: 10, practice: 5, hint: 2 };
 
@@ -21,13 +22,15 @@ function mountStep(step, body, opts) {
   if (step.kind === 'phrases') return phrases.mount(body, opts);
   if (step.kind === 'build') return wordbank.mount(body, opts);
   if (step.kind === 'blanks') return blanks.mount(body, { ...opts, ratio: step.ratio ?? 0.3 });
+  if (step.kind === 'typecold') return typecold.mount(body, opts);
   return refchoice.mount(body, { ...opts, mode: step.kind });
 }
 
-const hasHelpers = (kind) => kind === 'build' || kind === 'blanks';
+const hasHint = (kind) => kind === 'build' || kind === 'blanks';
+const hasGiveUp = (kind) => hasHint(kind) || kind === 'typecold';
 
 export async function runSession(root, ctx) {
-  const { library, verseById, now, onSave, onExit, onDone, streakDays } = ctx;
+  const { library, verseById, now, onSave, onExit, onDone, onKnown, streakDays } = ctx;
   let active = ctx.active;
   const step = active.steps[active.index];
   if (!step) return onDone(active);
@@ -51,9 +54,14 @@ export async function runSession(root, ctx) {
   const sheet = el('div', { class: 'sheet', role: 'status' });
   const hintBtn = el('button', { class: 'ghost', type: 'button' }, icons.bulb(), 'Hint ', el('span', { class: 'cost' }, `next word, −${POINTS.hint}`));
   const idkBtn = el('button', { class: 'ghost plain', type: 'button' }, 'I don’t know it yet');
-  const helpers = el('div', { class: 'helpers' }, hintBtn, idkBtn);
+  const cancelBtn = el('button', { class: 'ghost', type: 'button', hidden: true }, 'Not yet, keep practising');
+  const helpers = el('div', { class: 'helpers' }, hintBtn, idkBtn, cancelBtn);
   const primary = el('button', { class: 'btn', type: 'button', disabled: true }, 'Check');
-  root.replaceChildren(el('div', { class: 'screen session' }, topbar, el('main', { class: 'scroll' }, body), sheet, el('footer', { class: 'actions' }, helpers, primary)));
+  // "I already know this verse": takes it out of practice; a new verse takes
+  // its place when today's allowance has room. Not offered in a graduation check.
+  const knownBtn = active.kind === 'graduation' || active.kind === 'extra' ? null
+    : el('button', { class: 'known-link', type: 'button' }, icons.check(16), 'I already know this verse');
+  root.replaceChildren(el('div', { class: 'screen session' }, topbar, el('main', { class: 'scroll' }, body, knownBtn), sheet, el('footer', { class: 'actions' }, helpers, primary)));
 
   let mode = 'check'; // 'check' | 'continue' | 'meet'
   let finished = null;
@@ -63,7 +71,13 @@ export async function runSession(root, ctx) {
     onReady: (ready) => { if (mode === 'check') primary.disabled = !ready; },
   });
 
-  helpers.classList.toggle('hidden', !hasHelpers(step.kind));
+  const showHelpers = () => {
+    hintBtn.hidden = !hasHint(step.kind);
+    idkBtn.hidden = !hasGiveUp(step.kind);
+    cancelBtn.hidden = true;
+    helpers.classList.toggle('hidden', !hasGiveUp(step.kind));
+  };
+  showHelpers();
   if (step.kind === 'meet') { mode = 'meet'; primary.disabled = false; primary.textContent = ex.label(); }
 
   function showSheet({ kind, title, body: content }) {
@@ -89,7 +103,37 @@ export async function runSession(root, ctx) {
   hintBtn.onclick = () => { ex.hint?.(); };
   idkBtn.onclick = () => { if (mode === 'check' && ex.giveUp) settle(ex.giveUp(), true); };
 
+  let before = null; // what to restore if the known confirmation is cancelled
+  if (knownBtn) knownBtn.onclick = () => {
+    if (mode === 'confirm' || (mode === 'continue' && !finished)) return;
+    before = { mode, label: primary.textContent, disabled: primary.disabled };
+    mode = 'confirm';
+    showSheet({ kind: 'info', title: `Mark ${verse.reference} as known?`, body: 'It leaves your practice, and a verse you don’t know yet takes its place. You can put it back from the library at any time.' });
+    hintBtn.hidden = true; idkBtn.hidden = true; cancelBtn.hidden = false;
+    helpers.classList.remove('hidden');
+    primary.textContent = 'Yes, I know it';
+    primary.disabled = false;
+  };
+  cancelBtn.onclick = () => {
+    hideSheet();
+    mode = before.mode;
+    primary.textContent = before.label;
+    primary.disabled = before.disabled;
+    showHelpers();
+  };
+
   primary.onclick = async () => {
+    if (mode === 'confirm') {
+      primary.disabled = true;
+      const replacement = await onKnown(verse, active);
+      const base = finished ?? active;
+      const index = finished ? finished.index : active.index;
+      const refs = { ...base.refs };
+      for (const r of replacement) refs[r.verseId] = verseById.get(r.verseId)?.reference ?? r.verseId;
+      const next = { ...base, index, refs, steps: replaceVerse(base.steps, index, verse.id, replacement), known: [...(base.known ?? []), verse.id] };
+      await onSave(next);
+      return runSession(root, { ...ctx, active: next });
+    }
     if (mode === 'meet') {
       if (!ex.press()) { primary.textContent = ex.label(); return; }
       finished = await record(true, false);
@@ -101,7 +145,7 @@ export async function runSession(root, ctx) {
       mode = 'check';
       primary.textContent = 'Check';
       primary.disabled = true;
-      helpers.classList.toggle('hidden', !hasHelpers(step.kind));
+      showHelpers();
       return;
     }
     runSession(root, { ...ctx, active: finished });
@@ -115,6 +159,17 @@ export async function runSession(root, ctx) {
     if (step.kind !== 'meet') {
       const base = step.graded && step.repeatOf == null ? POINTS.first : POINTS.practice;
       next.xp += recalled ? Math.max(0, base - hints * POINTS.hint) : 0;
+    }
+    if (step.graduation) {
+      // A graduation check only ever helps: a pass sets the interval properly,
+      // a miss leaves the schedule as it was.
+      next.results = { ...(next.results ?? {}), [verse.id]: recalled };
+      next.graded += 1;
+      next.gradedCorrect += recalled ? 1 : 0;
+      if (recalled) await store.putCards([answerCard(card, { correct: true, span: verse.verse_span }, now())]);
+      active = next;
+      await onSave(next);
+      return next;
     }
     if (step.graded) {
       const updated = answerCard(card, {
@@ -168,3 +223,25 @@ export async function renderSessionDone(root, { active, onHome }) {
 const verseRef = (active, id) => active.refs?.[id] ?? id;
 const stat = (value, label) => el('div', {}, el('b', {}, value), el('span', {}, label));
 
+
+// After a focus graduation check: who is ready, who is not, and a choice.
+export function renderGraduationDone(root, { active, onGraduate, onKeep }) {
+  const results = Object.entries(active.results ?? {});
+  const ready = results.filter(([, ok]) => ok).map(([id]) => id);
+  const notReady = results.filter(([, ok]) => !ok).map(([id]) => id);
+  const row = (id, ok) => el('div', {}, ok ? icons.plant(3, 30) : icons.plant(1, 30), el('b', { class: 'serif' }, verseRef(active, id)), el('span', { class: 'muted' }, ok ? 'ready' : 'not yet'));
+  const lead = !notReady.length ? 'Every focused verse is ready. They go back into your normal practice.'
+    : ready.length ? `${ready.length} ready, ${notReady.length} not yet. The ready ones leave focus now.`
+      : 'None of these are ready yet. Keep focusing, or graduate them anyway.';
+  const main = el('main', { class: 'scroll done' },
+    icons.plant(notReady.length ? 2 : 3, 110),
+    el('h1', { class: 'display' }, 'Focus check'),
+    el('p', { class: 'muted' }, lead),
+    el('div', { class: 'grew' }, ...ready.map((id) => row(id, true)), ...notReady.map((id) => row(id, false))));
+  const helpers = el('div', { class: `helpers ${notReady.length ? '' : 'hidden'}` },
+    el('button', { class: 'ghost', type: 'button', onclick: () => onGraduate([...ready, ...notReady]) }, 'Graduate them all anyway'));
+  const primary = notReady.length
+    ? el('button', { class: 'btn', type: 'button', onclick: () => onKeep(ready) }, 'Keep focusing on the rest')
+    : el('button', { class: 'btn', type: 'button', onclick: () => onGraduate(ready) }, 'Done');
+  root.replaceChildren(el('div', { class: 'screen' }, main, el('footer', { class: 'actions' }, helpers, primary)));
+}

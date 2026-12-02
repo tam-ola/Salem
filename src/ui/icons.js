@@ -23,3 +23,11 @@ export const eye = (size = 22) => svg(size, size, '0 0 24 24', `<path d="M2 12s3
 export const puzzle = (size = 22) => svg(size, size, '0 0 24 24', `<rect x="3" y="5" width="8" height="5" rx="1.5" ${STROKE}/><rect x="13" y="5" width="8" height="5" rx="1.5" ${STROKE}/><rect x="6" y="14" width="12" height="5" rx="1.5" fill="currentColor"/>`);
 export const gear = (size = 22) => svg(size, size, '0 0 24 24', `<circle cx="12" cy="12" r="3.2" ${STROKE}/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" ${STROKE}/>`);
 export const close = (size = 22) => svg(size, size, '0 0 24 24', `<path d="M6 6l12 12M18 6L6 18" ${STROKE}/>`);
+export const book = (size = 22) => svg(size, size, '0 0 24 24', `<path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v15H5.5c-.8 0-1.5.7-1.5 1.5zM20 5.5c0-.8-.7-1.5-1.5-1.5H13v15h5.5c.8 0 1.5.7 1.5 1.5z" ${STROKE}/>`);
+export const search = (size = 20) => svg(size, size, '0 0 24 24', `<circle cx="11" cy="11" r="6.5" ${STROKE}/><path d="M16 16l4.5 4.5" ${STROKE}/>`);
+export const plus = (size = 20) => svg(size, size, '0 0 24 24', `<path d="M12 5v14M5 12h14" ${STROKE}/>`);
+export const back = (size = 22) => svg(size, size, '0 0 24 24', `<path d="M15 5l-7 7 7 7" ${STROKE}/>`);
+export const target = (size = 18) => svg(size, size, '0 0 24 24', `<circle cx="12" cy="12" r="8" ${STROKE}/><circle cx="12" cy="12" r="3.5" ${STROKE}/>`);
+export const check = (size = 18) => svg(size, size, '0 0 24 24', `<path d="M5 12.5l4.5 4.5L19 7.5" ${STROKE}/>`);
+// A verse the user already knew: a full flower with a gold ring.
+export const known = (size = 34) => svg(size, size, '0 0 36 36', `<path d="M6 34h24" class="soil"/>${PLANT[3]}<circle cx="18" cy="8.5" r="6.2" class="known-ring"/>`, 'plant');

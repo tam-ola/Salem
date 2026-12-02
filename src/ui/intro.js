@@ -3,9 +3,8 @@
 import { el } from './text.js';
 import * as icons from './icons.js';
 
-export function renderIntro(root, { path, firsts, onFinish, onSkip }) {
+export function renderIntro(root, { firsts, onFinish, onSkip }) {
   let page = 0;
-  let choice = path;
 
   const dots = () => el('div', { class: 'dots', 'aria-hidden': 'true' }, ...[0, 1, 2].map((i) => el('i', { class: i === page ? 'on' : '' })));
 
@@ -30,20 +29,17 @@ export function renderIntro(root, { path, firsts, onFinish, onSkip }) {
         el('p', { class: 'muted small' }, 'At most two new verses a day, so it never piles up.'));
       label = 'Next';
     } else {
-      const option = (id, title, text, extra) => el('button', {
-        class: `path ${choice === id ? 'sel' : ''}`, type: 'button', 'aria-pressed': String(choice === id),
-        onclick: () => { choice = id; draw(); },
-      }, el('b', {}, title), el('span', {}, text), el('em', {}, extra));
+      const item = (icon, title, text) => el('div', {}, el('span', { class: 'ic' }, icon), el('div', {}, el('h3', {}, title), el('p', {}, text)));
       content = el('div', { class: 'stack' },
         el('span', { class: 'eyebrow' }, 'Your first verses'),
-        el('h1', { class: 'display' }, 'Where would you like to start?'),
-        el('div', { class: 'paths' },
-          option('starter', 'Your verses', '20 short verses chosen from your own lists.', `Starts with ${firsts.starter}`),
-          option('classic', 'Classic verses', '20 verses from popular memorization lists.', `Starts with ${firsts.classic}`)),
-        el('p', { class: 'muted small' }, 'You can change this later in settings.'));
+        el('h1', { class: 'display' }, 'Your verses and the classics, together'),
+        el('div', { class: 'steps3' },
+          item(icons.book(), 'Mixed as you go', `New verses take turns: one from your own lists, then one of the verses most Christians learn first. You start with ${firsts.starter} and ${firsts.classic}.`),
+          item(icons.check(22), 'Already know one?', 'Tap “I already know this verse” and a verse you don’t know takes its place.'),
+          item(icons.plus(22), 'Add your own', 'Any verse in the Bible can be added from the library.')));
       label = 'Start my first session';
     }
-    const primary = el('button', { class: 'btn', type: 'button', onclick: () => (page < 2 ? (page++, draw()) : onFinish(choice)) }, label);
+    const primary = el('button', { class: 'btn', type: 'button', onclick: () => (page < 2 ? (page++, draw()) : onFinish()) }, label);
     root.replaceChildren(el('div', { class: 'screen' },
       el('main', { class: 'scroll intro' }, content, dots()),
       el('footer', { class: 'actions' }, el('div', { class: `helpers ${secondary ? '' : 'hidden'}` }, secondary), primary)));
