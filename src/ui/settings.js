@@ -19,6 +19,7 @@ export function renderSettings(root, { settings, sample, degraded, onChange, onI
     group('Text size', 'textScale', TEXT_SCALES, settings.textScale),
     sample ? el('p', { class: 'verse sample' }, verseText(sample)) : null,
     group('Appearance', 'theme', [['Match device', 'system'], ['Day', 'light'], ['Night', 'dark']], settings.theme),
+    group('Sounds', 'sound', [['Off', false], ['Wind chimes', true]], !!settings.sound),
     el('button', { class: 'ghost', type: 'button', onclick: onIntro }, 'See the introduction again'),
     el('p', { class: 'muted small' }, degraded
       ? 'This browser is not letting the app save. Progress lasts only until the tab closes.'

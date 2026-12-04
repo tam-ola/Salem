@@ -20,6 +20,7 @@ export const HELD_INTERVAL = 21; // days
 export const SESSION_SIZE = 12;
 export const MAX_OVERDUE = 8;
 export const DAILY_NEW_CAP = 2;
+export const DAILY_SKILL_CAP = 4; // new reference cards a day (book, text2ref)
 export const BACKLOG_GATE = 25;
 export const EXTRA_PRACTICE_BELOW = 4;
 export const EXTRA_PRACTICE_SIZE = 6;
@@ -280,13 +281,15 @@ export function newVerseRoom(ctx, now) {
   return Math.max(0, ctx.settings.dailyNewCap - today);
 }
 
-// Reference skills are staged: `book` once ref2text reaches review, then
-// `text2ref` once book reaches review; book retires when text2ref does.
+// Reference skills are staged (§4.1, revised in §19): `book` starts the day
+// after a verse is first met, `text2ref` once `book` reaches review, and
+// `book` retires when `text2ref` does. Where a verse is found is the skill
+// people find hardest, so it starts early rather than after the words.
 export function pendingSkillCards(ctx) {
   const { cardById, settings } = ctx;
   const out = [];
   for (const c of ctx.cards) {
-    if (c.skill !== 'ref2text' || c.state !== 'review' || !verseIsDrillable(ctx, c.verseId)) continue;
+    if (c.skill !== 'ref2text' || c.state === 'new' || !verseIsDrillable(ctx, c.verseId)) continue;
     const book = cardById.get(cardId(c.verseId, 'book'));
     const t2r = cardById.get(cardId(c.verseId, 'text2ref'));
     if (!book && !t2r && settings.skills.includes('book')) out.push({ verseId: c.verseId, skill: 'book' });
@@ -366,7 +369,7 @@ export function assembleSession(ctx, now, { lastSessionAt = null, seed = dayKey(
       picked.push({ card: createCard(v.id, 'ref2text', now), isNew: true });
     }
     const skillsToday = ctx.cards.filter((c) => c.skill !== 'ref2text' && isToday(c.introducedAt, now)).length;
-    const skillRoom = Math.min(ctx.settings.dailyNewCap - skillsToday, room());
+    const skillRoom = Math.min(DAILY_SKILL_CAP - skillsToday, room());
     for (const p of pendingSkillCards(ctx).filter((x) => only(x.verseId)).slice(0, Math.max(0, skillRoom))) {
       picked.push({ card: createCard(p.verseId, p.skill, now), isNew: true });
     }
@@ -428,10 +431,14 @@ export function assembleExtraPractice(ctx, now, { seed = dayKey(now) } = {}) {
 // Exercise type from state and interval (§5). The UI maps types it does not
 // yet implement to the nearest available one.
 export function exerciseFor(card, { focusGraduation = false } = {}) {
-  if (card.skill !== 'ref2text') return 'refchoice';
+  if (card.skill === 'book') return 'refchoice';
+  if (card.skill === 'text2ref') return card.state === 'review' && card.interval >= 7 ? 'reftype' : 'refchoice';
   if (focusGraduation) return 'typecold';
   if (card.state === 'new' || card.state === 'learning') return 'wordbank';
   if (card.interval < 7) return 'blanks30';
   if (card.interval < HELD_INTERVAL) return 'blanks60';
+  // Held verses: first-letter cues, and every other review past five weeks a
+  // check with no cues at all.
+  if (card.interval >= 35 && card.reps % 2 === 0) return 'typecold';
   return 'firstletter';
 }

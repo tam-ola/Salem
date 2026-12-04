@@ -13,9 +13,11 @@ function reviewStep(card, isNew, kind, practice) {
   const type = exerciseFor(card);
   const base = { verseId: card.verseId, cardId: card.id, newCard: isNew ? card : null, graded: kind !== 'extra' && !practice };
   if (type === 'refchoice') return { ...base, kind: card.skill === 'book' ? 'book' : 'ref' };
+  if (type === 'reftype') return { ...base, kind: 'reftype' };
   if (type === 'wordbank') return { ...base, kind: 'build' };
   if (type === 'blanks30') return { ...base, kind: 'blanks', ratio: 0.3 };
-  return { ...base, kind: 'blanks', ratio: 0.6 }; // blanks60; first-letter and type-cold arrive later
+  if (type === 'blanks60') return { ...base, kind: 'blanks', ratio: 0.6 };
+  return { ...base, kind: type }; // firstletter, typecold
 }
 
 // The teaching steps for one new verse, in order (the closing fill-in is
@@ -29,7 +31,13 @@ export function newVerseBlock(card, verse) {
 }
 export const closingStep = (verseId) => ({ kind: 'blanks', ratio: 0.3, verseId, graded: false, closing: true });
 
-export function planSteps(session, verseById) {
+// One match-up round needs at least this many verses already met.
+export const MATCH_MIN = 3;
+const MATCH_MAX = 4;
+
+// `matchPool`: ids of other verses already met, most recent first, used to
+// fill a match-up round when the session alone has too few.
+export function planSteps(session, verseById, { matchPool = [] } = {}) {
   if (session.kind === 'graduation') {
     return session.items
       .filter(({ card }) => verseById.get(card.verseId))
@@ -59,6 +67,11 @@ export function planSteps(session, verseById) {
     r += per;
     if (b < blocks.length) out.push(...blocks[b]);
   }
+  // A match-up round in the middle: verses and their references.
+  if (session.kind === 'daily') {
+    const met = [...new Set([...reviews.map((r) => r.verseId), ...matchPool])].filter((id) => verseById.get(id)).slice(0, MATCH_MAX);
+    if (met.length >= MATCH_MIN) out.splice(Math.floor(out.length / 2), 0, { kind: 'matchup', verseId: met[0], verseIds: met, graded: false });
+  }
   for (const card of fresh) out.push(closingStep(card.verseId));
   return out.map((s, i) => ({ id: i, ...s }));
 }
@@ -79,6 +92,7 @@ export function replaceVerse(steps, index, verseId, replacement = []) {
 export function withRepeat(steps, step) {
   const repeats = steps.filter((s) => s.repeatOf != null).length;
   if (repeats >= MAX_REPEATS || step.repeatOf != null) return steps;
-  const kind = step.kind === 'blanks' ? 'build' : step.kind;
+  if (step.kind === 'matchup') return steps;
+  const kind = step.kind === 'blanks' || step.kind === 'firstletter' || step.kind === 'typecold' ? 'build' : step.kind;
   return [...steps, { id: Math.max(...steps.map((s) => s.id)) + 1, kind, ratio: step.ratio, verseId: step.verseId, graded: false, repeatOf: step.id }];
 }

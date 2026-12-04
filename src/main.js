@@ -19,6 +19,9 @@ import { renderVerseDetail } from './ui/versedetail.js';
 import { renderPicker, renderPickerLoading } from './ui/picker.js';
 import { renderProgress } from './ui/progress.js';
 import { runSession, renderSessionDone, renderGraduationDone } from './ui/session.js';
+import { renderWelcome } from './ui/welcome.js';
+import { flowerTheme, timeOfDay } from './ui/garden.js';
+import { setSound } from './ui/sound.js';
 
 const SESSION_FORMAT = 2;
 
@@ -30,7 +33,7 @@ const CLOCK_OFFSET = (() => {
 const now = () => Date.now() + CLOCK_OFFSET;
 
 const root = document.getElementById('app');
-const DEFAULTS = { theme: 'system', textScale: 1, introDone: false, subject: null };
+const DEFAULTS = { theme: 'system', textScale: 1, introDone: false, subject: null, sound: false };
 
 async function readSettings() {
   const out = {};
@@ -38,7 +41,8 @@ async function readSettings() {
   return out;
 }
 
-function applyAppearance({ theme, textScale }) {
+function applyAppearance({ theme, textScale, sound }) {
+  setSound(sound);
   const html = document.documentElement;
   if (theme === 'light' || theme === 'dark') html.dataset.theme = theme;
   else delete html.dataset.theme;
@@ -112,8 +116,14 @@ function go(app, tab) {
   return showYou(app);
 }
 
-function planFor(app, session) {
-  const steps = planSteps(session, app.verseById);
+// Verses already met, most recently seen first: fills match-up rounds.
+const matchPool = (cards) => cards
+  .filter((c) => c.skill === 'ref2text' && c.state !== 'new')
+  .sort((a, b) => (b.lastSeen ?? 0) - (a.lastSeen ?? 0))
+  .map((c) => c.verseId);
+
+function planFor(app, session, cards = []) {
+  const steps = planSteps(session, app.verseById, { matchPool: matchPool(cards).filter((id) => app.verseById.has(id)) });
   return {
     kind: session.kind,
     steps,
@@ -125,12 +135,12 @@ function planFor(app, session) {
 async function showToday(app) {
   const { cards, meta, ctx, settings, sessions, focus } = await loadState(app);
   applyAppearance(settings);
-  if (!settings.introDone) return showIntro(app);
+  if (!settings.introDone) { app.welcomed = true; return showIntro(app); }
 
   const t = now();
   const lastSessionAt = dayKeyToMs(await store.getSetting('lastSessionDate'));
   const seed = `${dayKey(t)}#${sessions.length}`;
-  const plan = planFor(app, assembleSession(ctx, t, { lastSessionAt, seed }));
+  const plan = planFor(app, assembleSession(ctx, t, { lastSessionAt, seed }), ctx.cards.filter((c) => ctx.metaById.get(c.verseId)?.archived !== true && !ctx.metaById.get(c.verseId)?.known));
   const focusSet = new Set(focus.ids);
   plan.focusItems = focus.ids.length ? new Set(plan.steps.filter((s) => focusSet.has(s.verseId) && s.kind !== 'meet').map((s) => s.verseId)).size : 0;
   const active = await store.getSetting('activeSession', null);
@@ -142,10 +152,20 @@ async function showToday(app) {
   const plants = [
     ...ref2text.map((c) => ({ id: c.verseId, at: c.introducedAt ?? 0, stage: stageOf(c), known: metaById.get(c.verseId)?.known })),
     ...knownIds.filter((id) => !withCard.has(id)).map((id) => ({ id, at: metaById.get(id).knownAt ?? 0, stage: 3, known: true })),
-  ].sort((a, b) => b.at - a.at).map((p) => { const ref = app.verseById.get(p.id).reference; return { ...p, ref, short: shortRef(ref) }; });
+  ].sort((a, b) => b.at - a.at).map((p) => {
+    const v = app.verseById.get(p.id);
+    return { ...p, ref: v.reference, short: shortRef(v.reference), theme: flowerTheme(themesOf(v, metaById.get(p.id))) };
+  });
   const st = sessionStreak(sessions, t);
 
+  // The welcome shows once each time the app opens.
+  if (!app.welcomed) {
+    app.welcomed = true;
+    return renderWelcome(root, { now: t, streak: st, plan, plants: plants.slice(0, 9), onContinue: () => showToday(app) });
+  }
+
   renderToday(root, {
+    time: timeOfDay(t),
     now: t,
     held: ref2text.filter((c) => isHeld(c) && !metaById.get(c.verseId)?.known).length,
     known: knownIds.length,
@@ -180,7 +200,7 @@ function showIntro(app) {
       await store.setSetting('introDone', true);
       const { cards, ctx } = await loadState(app);
       const t = now();
-      begin(app, planFor(app, assembleSession(ctx, t, { seed: `${dayKey(t)}#intro` })), cards, t);
+      begin(app, planFor(app, assembleSession(ctx, t, { seed: `${dayKey(t)}#intro` }), cards), cards, t);
     },
   });
 }
@@ -382,7 +402,9 @@ async function finish(app, done) {
       },
     });
   }
-  renderSessionDone(root, { active: done, onHome: () => showToday(app) });
+  const metaById = new Map((await store.getMeta()).map((m) => [m.verseId, m]));
+  const themeOf = (id) => { const v = app.verseById.get(id); return v ? flowerTheme(themesOf(v, metaById.get(id))) : 'none'; };
+  renderSessionDone(root, { active: done, themeOf, onHome: () => showToday(app) });
 }
 
 async function start() {

@@ -3,6 +3,7 @@
 
 import { el } from './text.js';
 import * as icons from './icons.js';
+import { gardenScene, flowerSvg } from './garden.js';
 import { STAGES } from '../progress.js';
 import { tabbar } from './tabbar.js';
 
@@ -17,7 +18,7 @@ function greeting(t) {
 }
 
 export function renderToday(root, props) {
-  const { now, held, known, plants, streak, plan, focus, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onGraduate, onStopFocus, go } = props;
+  const { now, time, held, known, plants, streak, plan, focus, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onGraduate, onStopFocus, go } = props;
 
   const header = el('h1', { class: 'display greet' }, greeting(now));
 
@@ -70,15 +71,17 @@ export function renderToday(root, props) {
   // Garden
   const shown = plants.slice(0, GARDEN_MAX);
   const garden = shown.length
-    ? el('div', { class: 'garden' }, ...shown.map((p) => el('figure', { title: `${p.ref}: ${p.known ? 'already known' : STAGES[p.stage]}` }, p.known ? icons.known(34) : icons.plant(p.stage, 34), el('figcaption', {}, p.short))))
+    ? el('div', { class: 'garden' }, ...shown.map((p) => el('figure', { title: `${p.ref}: ${p.known ? 'already known' : STAGES[p.stage]}` }, flowerSvg(p.theme, p.known ? 3 : p.stage, 28, { known: p.known }), el('figcaption', {}, p.short))))
     : el('p', { class: 'muted' }, 'Your first seeds go in today.');
   const gardenCard = card(null,
     el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'Your garden'), plants.length ? el('span', { class: 'muted small' }, `${plants.length} verse${plants.length > 1 ? 's' : ''}`) : null),
     garden,
     plants.length > GARDEN_MAX ? el('p', { class: 'muted small' }, `and ${plants.length - GARDEN_MAX} more`) : null,
-    el('p', { class: 'legend muted small' }, ...STAGES.map((s, i) => el('span', {}, icons.plant(i, 18), s)), el('span', {}, icons.known(18), 'known')));
+    el('p', { class: 'legend muted small' }, ...['seed', 'sprout', 'bud', 'flower'].map((s, i) => el('span', {}, flowerSvg('trust', i, 12, { sway: false }), s)), el('span', {}, flowerSvg('trust', 3, 12, { sway: false, known: true }), 'known')),
+    el('p', { class: 'muted small' }, 'Each verse grows the flower of its first theme.'));
 
-  const main = el('main', { class: 'scroll home' }, header, heldBlock, todayCard, focusCard, streakCard, gardenCard);
+  const scene = gardenScene({ time, rain: streak.wateredToday, plants: plants.slice(0, 9), height: 190 });
+  const main = el('main', { class: 'scroll home' }, scene, header, heldBlock, todayCard, focusCard, streakCard, gardenCard);
   if (degraded) main.append(el('p', { class: 'warning', role: 'status' }, 'This browser is not letting the app save, so progress will be lost when the tab closes. A private window is the usual cause.'));
   if (clockNote) main.append(el('p', { class: 'muted small center' }, clockNote));
 

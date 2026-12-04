@@ -5,6 +5,7 @@ import { tokenize, bareWord, normalizeWord, matchWord, isAccepted } from '../gra
 import { seededRandom, shuffle } from '../scheduler.js';
 import { pickDecoys } from './decoys.js';
 import { el, verseText } from '../ui/text.js';
+import { deliver } from '../ui/garden.js';
 
 // Pure: which token indices to blank. Deterministic from the seed; never the
 // first word; prefers words of three or more letters.
@@ -40,6 +41,7 @@ export function mount(container, { verse, library, seed, ratio = 0.3, onReady })
   let checked = false;
   let marks = null;
   let hints = 0;
+  let busy = false;
 
   const text = el('div', { class: 'blanks-text verse' });
   const bankEl = el('div', { class: 'bank' });
@@ -73,8 +75,9 @@ export function mount(container, { verse, library, seed, ratio = 0.3, onReady })
     });
     const u = used();
     bankEl.replaceChildren(...bank.map((c) => el('button', {
-      class: 'chip', type: 'button', disabled: checked || u.has(c.key),
+      class: `chip p${c.key % 4}`, type: 'button', disabled: checked || u.has(c.key),
       onclick: () => {
+        if (busy) return;
         const target = filled.has(selected) || !blanks.includes(selected) ? firstEmpty() : selected;
         if (target == null) return;
         filled.set(target, c.key);
@@ -94,14 +97,18 @@ export function mount(container, { verse, library, seed, ratio = 0.3, onReady })
   return {
     get hints() { return hints; },
     get wordCount() { return blanks.length; },
-    hint() {
-      if (checked) return;
+    async hint() {
+      if (checked || busy) return;
       // Clear a wrong fill first, then fill the selected (or first open) blank.
       for (const [i, key] of filled) if (normalizeWord(bank[key].label) !== tokens[i].norm) filled.delete(i);
       const target = !filled.has(selected) && blanks.includes(selected) ? selected : firstEmpty();
       if (target == null) return;
       const key = rightKey(target);
       if (key == null) return;
+      busy = true;
+      onReady(false);
+      await deliver(text.querySelectorAll('.blank-word')[blanks.indexOf(target)], verseText(bank[key].label));
+      busy = false;
       filled.set(target, key);
       hinted.add(target);
       hints++;

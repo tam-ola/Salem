@@ -70,6 +70,34 @@
   --heat-2: #6fb27f;
   --heat-3: #2e7d4f;
   --blank-char: 0.62em;
+
+  /* Illustration: sky by time of day, earth, the sparrow, and one flower per
+     theme (petal, centre). Shared by day and night palettes. */
+  --sky-morning-top: #ffd9b0; --sky-morning-bottom: #fff4dc; --hill-morning: #b9d9a2; --hill2-morning: #9cc786; --sun-morning: #ffcf6b;
+  --sky-day-top: #9fd3f2; --sky-day-bottom: #e8f6fd; --hill-day: #a7d48f; --hill2-day: #86c070; --sun-day: #ffe07a;
+  --sky-dusk-top: #f19a7a; --sky-dusk-bottom: #f9d3a1; --hill-dusk: #8fa982; --hill2-dusk: #738f6a; --sun-dusk: #ffb36b;
+  --sky-night-top: #162344; --sky-night-bottom: #33456e; --hill-night: #2f4a3a; --hill2-night: #243b2e; --sun-night: #f3eccb;
+  --star: #fffbe6; --firefly: #f9f2a6; --cloud: #ffffff; --rain: rgba(255, 255, 255, 0.75);
+  --earth: #8a6a4a; --earth-night: #3a3026; --fence: #c9a77c; --fence-night: #5b4a38; --scene-ink: #183424; --scene-ink-night: #f4efdc;
+  --bird-back: #a27650; --bird-dark: #6d4a2d; --bird-belly: #efe2cc; --bird-tail: #7a5a3c; --bird-beak: #e6a23c; --bird-eye: #1f1a17; --bird-cheek: #e9a38f; --bird-legs: #8a5a2e; --bird-stripe: #e8d3b0;
+  --fl-stem: #3f8a5a; --fl-leaf: #4f9e6a; --fl-seed: #b07a12; --fl-edge: #e6dccb;
+  --fl-children: #f4a6c6; --fl-children-c: #f6d36b;
+  --fl-deliverance: #e0533f; --fl-deliverance-c: #2b1d1a;
+  --fl-favour: #e77c98; --fl-favour-c: #c9506f;
+  --fl-guidance: #6c86d8; --fl-guidance-c: #4b62b4;
+  --fl-healing: #ffffff; --fl-healing-c: #f2b632;
+  --fl-peace: #fbf7ef; --fl-peace-c: #e9b949;
+  --fl-praise: #f6c02c; --fl-praise-c: #6b3f1d;
+  --fl-prayer: #a387d6; --fl-prayer-c: #8466c2;
+  --fl-promises: #8f6bd1; --fl-promises-c: #f2c94c;
+  --fl-protection: #ef7d57; --fl-protection-c: #c95a36;
+  --fl-provision: #d9a441; --fl-provision-c: #b9862a;
+  --fl-strength: #f39a2b; --fl-strength-c: #c4561a;
+  --fl-trust: #7fb6ee; --fl-trust-c: #f5d35c;
+  --fl-warfare: #e04f5f; --fl-warfare-c: #b93545;
+  --fl-wisdom: #7c8f3a; --fl-wisdom-c: #4a5a24;
+  --fl-none: #f3efe2; --fl-none-c: #e0b44f;
+  --pebble: #f7f4ea; --pebble-hi: #ffffff; --pebble-edge: #d8cfb6;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -82,6 +110,7 @@
     --track: #24372a; --progress-from: #4f9e6a; --progress-to: #9fd38a;
     --leaf: #6cc28c; --stem: #4fa06e; --seed: #e2b24e; --bloom: #f0c25a; --soil: #4d6555; --shadow: rgba(0, 0, 0, 0.35);
     --heat-0: #1d2c22; --heat-1: #2f5a3c; --heat-2: #4f9e6a; --heat-3: #8fd3a0;
+    --pebble: #24352a; --pebble-hi: #2f4436; --pebble-edge: #3d5545;
   }
 }
 :root[data-theme="dark"] {
@@ -93,4 +122,5 @@
   --track: #24372a; --progress-from: #4f9e6a; --progress-to: #9fd38a;
   --leaf: #6cc28c; --stem: #4fa06e; --seed: #e2b24e; --bloom: #f0c25a; --soil: #4d6555; --shadow: rgba(0, 0, 0, 0.35);
     --heat-0: #1d2c22; --heat-1: #2f5a3c; --heat-2: #4f9e6a; --heat-3: #8fd3a0;
+    --pebble: #24352a; --pebble-hi: #2f4436; --pebble-edge: #3d5545;
 }

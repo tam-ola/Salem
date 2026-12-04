@@ -5,6 +5,7 @@
 import { el, verseText } from './text.js';
 import * as icons from './icons.js';
 import { tabbar } from './tabbar.js';
+import { flowerSvg, flowerTheme } from './garden.js';
 import { parseReference, parseBook, referenceMatches } from '../refparse.js';
 import { normalizeText } from '../grading.js';
 import { bookIndex } from '../bible.js';
@@ -46,9 +47,10 @@ const opening = (text, n = 9) => {
 };
 
 export function statusIcon(e, size = 30) {
-  if (e.status === 'known') return icons.known(size);
-  if (e.status === 'archived') return icons.plant(0, size);
-  return icons.plant(e.stage, size);
+  const theme = flowerTheme(e.themes);
+  const width = Math.round(size * 0.72);
+  if (e.status === 'known') return flowerSvg(theme, 3, width, { sway: false, known: true });
+  return flowerSvg(theme, e.status === 'archived' ? 0 : e.stage, width, { sway: false });
 }
 
 export function renderLibrary(root, { entries, themes, occasions, filters: f, focusCount, onChange, onOpen, onAdd, onFocusSelected, onFocusSubject, go }) {

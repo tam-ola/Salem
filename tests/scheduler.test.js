@@ -162,7 +162,7 @@ test(G, 'daily new cap counts verses already introduced today', async () => {
   const library = await loadLibrary();
   const first = S.createCard(library.starter_path[0], 'ref2text', T0 - 3600e3);
   const s = S.assembleSession(S.makeContext({ library, cards: [S.answerCard(first, { correct: true }, T0 - 3600e3)] }), T0);
-  const fresh = s.items.filter((i) => i.isNew);
+  const fresh = s.items.filter((i) => i.isNew && i.card.skill === 'ref2text');
   equal(fresh.map((i) => i.card.verseId), [library.classic_path[0]], 'one more today, not two');
 });
 
@@ -258,6 +258,8 @@ test(G, 'reference skills are staged and only for enabled skills', async () => {
   const r2t = reviewCard(id, T0 + 5 * S.DAY);
   let ctx = S.makeContext({ library, cards: [r2t] });
   equal(S.pendingSkillCards(ctx), [{ verseId: id, skill: 'book' }]);
+  const learning = { ...S.answerCard(S.createCard(id, 'ref2text', T0 - S.DAY), { correct: true }, T0 - S.DAY) };
+  equal(S.pendingSkillCards(S.makeContext({ library, cards: [learning] })), [{ verseId: id, skill: 'book' }], 'book starts the day after meeting');
   const only = S.makeContext({ library, cards: [r2t], settings: { skills: ['ref2text'] } });
   equal(S.pendingSkillCards(only), [], 'phase 1: words only');
   const book = { ...reviewCard(id, T0 + 5 * S.DAY), id: S.cardId(id, 'book'), skill: 'book' };
@@ -273,7 +275,7 @@ test(G, 'extra practice draws only on held verses and is offered when short', as
   const [a, b] = library.starter_path;
   const held = reviewCard(a, T0 + 20 * S.DAY, { interval: 35, recent: [true, true] });
   const notHeld = reviewCard(b, T0 + 2 * S.DAY, { interval: 7, recent: [true, true] });
-  const ctx = S.makeContext({ library, cards: [held, notHeld], settings: { dailyNewCap: 0 } });
+  const ctx = S.makeContext({ library, cards: [held, notHeld], settings: { dailyNewCap: 0, skills: ['ref2text'] } });
   equal(S.assembleSession(ctx, T0).items.length, 0);
   equal(S.assembleExtraPractice(ctx, T0).items.map((i) => i.card.id), [held.id]);
 });
@@ -285,7 +287,11 @@ test(G, 'exercise type follows state and interval', () => {
   equal(S.exerciseFor({ ...c, state: 'review', interval: 3 }), 'blanks30');
   equal(S.exerciseFor({ ...c, state: 'review', interval: 10 }), 'blanks60');
   equal(S.exerciseFor({ ...c, state: 'review', interval: 21 }), 'firstletter');
+  equal(S.exerciseFor({ ...c, state: 'review', interval: 40, reps: 7 }), 'firstletter');
+  equal(S.exerciseFor({ ...c, state: 'review', interval: 40, reps: 8 }), 'typecold', 'every other review past five weeks');
   equal(S.exerciseFor({ ...c, skill: 'book' }), 'refchoice');
+  equal(S.exerciseFor({ ...c, skill: 'text2ref', state: 'review', interval: 3 }), 'refchoice');
+  equal(S.exerciseFor({ ...c, skill: 'text2ref', state: 'review', interval: 7 }), 'reftype', 'typed once past a week');
 });
 
 test('store', 'a missing setting returns its default; saved values round-trip', async () => {

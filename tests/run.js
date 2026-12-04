@@ -5,6 +5,7 @@ import './exercises.test.js';
 import './teaching.test.js';
 import './refparse.test.js';
 import './userverses.test.js';
+import './newexercises.test.js';
 import { reports } from './simulation.test.js';
 
 const out = document.getElementById('results');

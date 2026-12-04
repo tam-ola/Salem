@@ -5,6 +5,7 @@
 import { el } from './text.js';
 import * as icons from './icons.js';
 import { tabbar } from './tabbar.js';
+import { flowerSvg, FLOWERS } from './garden.js';
 import { dayKey, DAY } from '../scheduler.js';
 
 const WEEKS = 18;
@@ -57,9 +58,9 @@ export function renderProgress(root, { counts, streak, sessions, books, themes, 
 
   const badges = themes.map((t) => {
     const complete = t.total > 0 && t.done === t.total;
-    const stage = complete ? 3 : t.done === 0 ? 0 : t.done / t.total < 0.5 ? 1 : 2;
     return el('button', { type: 'button', class: `badge-card ${complete ? 'complete' : ''}`, onclick: () => onTheme(t.theme), 'aria-label': `${t.theme}: ${t.done} of ${t.total}${complete ? ', complete' : ''}` },
-      icons.plant(stage, 40), el('b', {}, t.theme), el('span', { class: 'muted small' }, complete ? 'Complete' : `${t.done} of ${t.total}`),
+      (() => { const f = flowerSvg(t.theme, 3, 30, { sway: complete }); if (!complete) f.classList.add('locked'); return f; })(), el('b', {}, t.theme), el('span', { class: 'muted small flower-name' }, FLOWERS[t.theme]?.name ?? ''),
+      el('span', { class: 'muted small' }, complete ? 'Complete' : `${t.done} of ${t.total}`),
       el('span', { class: 'mini-bar' }, el('i', { style: `width:${t.total ? (t.done / t.total) * 100 : 0}%` })));
   });
 
@@ -74,7 +75,7 @@ export function renderProgress(root, { counts, streak, sessions, books, themes, 
         el('span', {}, `${points} points`))),
     el('section', { class: 'card' },
       el('span', { class: 'eyebrow' }, 'Theme badges'),
-      el('p', { class: 'muted small' }, 'A badge flowers when every verse in the theme is held or known.'),
+      el('p', { class: 'muted small' }, 'Each theme has its own flower. Its badge blooms when every verse in the theme is held or known.'),
       el('div', { class: 'badges' }, ...badges)),
     el('section', { class: 'card' },
       el('span', { class: 'eyebrow' }, 'By book'),

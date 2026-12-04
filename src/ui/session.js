@@ -14,6 +14,11 @@ import * as wordbank from '../exercises/wordbank.js';
 import * as blanks from '../exercises/blanks.js';
 import * as refchoice from '../exercises/refchoice.js';
 import * as typecold from '../exercises/typecold.js';
+import * as firstletter from '../exercises/firstletter.js';
+import * as reftype from '../exercises/reftype.js';
+import * as matchup from '../exercises/matchup.js';
+import { flowerSvg, sparrowSvg, leafBurst } from './garden.js';
+import { chime } from './sound.js';
 
 const POINTS = { first: 10, practice: 5, hint: 2 };
 
@@ -23,11 +28,14 @@ function mountStep(step, body, opts) {
   if (step.kind === 'build') return wordbank.mount(body, opts);
   if (step.kind === 'blanks') return blanks.mount(body, { ...opts, ratio: step.ratio ?? 0.3 });
   if (step.kind === 'typecold') return typecold.mount(body, opts);
+  if (step.kind === 'firstletter') return firstletter.mount(body, opts);
+  if (step.kind === 'reftype') return reftype.mount(body, opts);
+  if (step.kind === 'matchup') return matchup.mount(body, { ...opts, verses: step.verseIds.map((id) => opts.verseById.get(id)).filter(Boolean) });
   return refchoice.mount(body, { ...opts, mode: step.kind });
 }
 
-const hasHint = (kind) => kind === 'build' || kind === 'blanks';
-const hasGiveUp = (kind) => hasHint(kind) || kind === 'typecold';
+const hasHint = (kind) => kind === 'build' || kind === 'blanks' || kind === 'reftype';
+const hasGiveUp = (kind) => hasHint(kind) || kind === 'typecold' || kind === 'firstletter';
 
 export async function runSession(root, ctx) {
   const { library, verseById, now, onSave, onExit, onDone, onKnown, streakDays } = ctx;
@@ -52,14 +60,16 @@ export async function runSession(root, ctx) {
 
   const body = el('section', { class: 'exercise', 'aria-live': 'polite' });
   const sheet = el('div', { class: 'sheet', role: 'status' });
-  const hintBtn = el('button', { class: 'ghost', type: 'button' }, icons.bulb(), 'Hint ', el('span', { class: 'cost' }, `next word, −${POINTS.hint}`));
+  const hintBtn = step.kind === 'reftype'
+    ? el('button', { class: 'ghost', type: 'button' }, icons.bulb(), 'Clue ', el('span', { class: 'cost' }, `−${POINTS.hint}`))
+    : el('button', { class: 'ghost', type: 'button' }, icons.bulb(), 'Hint ', el('span', { class: 'cost' }, 'the sparrow brings it'));
   const idkBtn = el('button', { class: 'ghost plain', type: 'button' }, 'I don’t know it yet');
   const cancelBtn = el('button', { class: 'ghost', type: 'button', hidden: true }, 'Not yet, keep practising');
   const helpers = el('div', { class: 'helpers' }, hintBtn, idkBtn, cancelBtn);
   const primary = el('button', { class: 'btn', type: 'button', disabled: true }, 'Check');
   // "I already know this verse": takes it out of practice; a new verse takes
   // its place when today's allowance has room. Not offered in a graduation check.
-  const knownBtn = active.kind === 'graduation' || active.kind === 'extra' ? null
+  const knownBtn = active.kind === 'graduation' || active.kind === 'extra' || step.kind === 'matchup' ? null
     : el('button', { class: 'known-link', type: 'button' }, icons.check(16), 'I already know this verse');
   root.replaceChildren(el('div', { class: 'screen session' }, topbar, el('main', { class: 'scroll' }, body, knownBtn), sheet, el('footer', { class: 'actions' }, helpers, primary)));
 
@@ -67,7 +77,7 @@ export async function runSession(root, ctx) {
   let finished = null;
   const startedAt = performance.now();
   const ex = mountStep(step, body, {
-    verse, library, seed: `${verse.id}:${card?.reps ?? 0}:${step.id}`,
+    verse, library, verseById, seed: `${verse.id}:${card?.reps ?? 0}:${step.id}`,
     onReady: (ready) => { if (mode === 'check') primary.disabled = !ready; },
   });
 
@@ -85,7 +95,11 @@ export async function runSession(root, ctx) {
     root.firstChild.classList.add('sheet-open');
     sheet.replaceChildren(el('h3', {}, title), typeof content === 'string' ? el('p', {}, content) : content);
     requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.add('show')));
-    if (kind === 'ok') { try { navigator.vibrate?.(12); } catch { /* not supported */ } }
+    if (kind === 'ok') {
+      try { navigator.vibrate?.(12); } catch { /* not supported */ }
+      leafBurst(body.querySelector('.answer, .blanks-text, .cue, .match, .verse') ?? body);
+      chime('correct');
+    }
   }
   function hideSheet() { sheet.className = 'sheet'; sheet.replaceChildren(); root.firstChild.classList.remove('sheet-open'); }
 
@@ -100,7 +114,7 @@ export async function runSession(root, ctx) {
     primary.focus({ preventScroll: true });
   }
 
-  hintBtn.onclick = () => { ex.hint?.(); };
+  hintBtn.onclick = () => { if (mode === 'check') { ex.hint?.(); chime('hint'); } };
   idkBtn.onclick = () => { if (mode === 'check' && ex.giveUp) settle(ex.giveUp(), true); };
 
   let before = null; // what to restore if the known confirmation is cancelled
@@ -190,34 +204,39 @@ export async function runSession(root, ctx) {
   }
 }
 
-export async function renderSessionDone(root, { active, onHome }) {
+const STAGE_WORDS = ['planted', 'put down roots', 'is growing', 'is in flower'];
+
+export async function renderSessionDone(root, { active, themeOf, onHome }) {
   const cards = await store.getCards();
   const byVerse = new Map(cards.filter((c) => c.skill === 'ref2text').map((c) => [c.verseId, c]));
-  const grew = [...new Set(active.steps.map((s) => s.verseId))]
+  const grew = [...new Set(active.steps.flatMap((s) => s.verseIds ?? [s.verseId]))]
     .map((id) => ({ id, before: active.stagesBefore?.[id] ?? -1, after: stageOf(byVerse.get(id)), card: byVerse.get(id) }))
     .filter((g) => g.card && g.after > g.before)
+    .sort((a, b) => b.after - a.after)
     .slice(0, 4);
   const minutes = Math.max(1, Math.round((Date.now() - active.realStartedAt) / 60000));
-  const burst = el('div', { class: 'burst', 'aria-hidden': 'true' });
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const d = 120 + (i % 3) * 36;
-    burst.append(el('i', { style: `--x:${Math.round(Math.cos(a) * d)}px;--y:${Math.round(Math.sin(a) * d)}px;animation-delay:${(i % 4) * 0.07}s` }));
-  }
+  const petals = el('div', { class: 'petals', 'aria-hidden': 'true' });
+  for (let i = 0; i < 14; i++) petals.append(el('i', { class: `petal t${i % 4}`, style: `left:${(i * 29) % 100}%;animation-delay:${((i * 0.31) % 4).toFixed(2)}s;animation-duration:${(3.5 + (i % 4) * 0.6).toFixed(1)}s` }));
+  const hero = grew[0];
+  const heroTheme = hero ? themeOf(hero.id) : 'none';
   const title = active.kind === 'comeback' ? 'Check-in complete' : 'Session complete';
   const lead = active.kind === 'extra'
     ? 'Practice only. Your schedule is unchanged.'
-    : grew.length ? `${verseRef(active, grew[0].id)} has ${grew[0].after >= 2 ? 'grown' : 'put down roots'}.` : 'Your garden is watered for today.';
-  const main = el('main', { class: 'scroll done' }, burst,
-    icons.plant(grew.length ? Math.max(1, grew[0].after) : 2, 120),
+    : hero ? `${verseRef(active, hero.id)} ${STAGE_WORDS[hero.after]}.` : 'Your garden is watered for today.';
+  const singer = sparrowSvg(68);
+  singer.append(el('span', { class: 'note n1', 'aria-hidden': 'true' }, '♪'), el('span', { class: 'note n2', 'aria-hidden': 'true' }, '♫'));
+  const main = el('main', { class: 'scroll done' }, petals,
+    el('div', { class: 'done-hero' }, flowerSvg(heroTheme, hero ? Math.max(1, hero.after) : 3, 84, { sway: false, grow: true }), singer),
     el('h1', { class: 'display' }, title),
     el('p', { class: 'muted' }, lead),
     el('div', { class: 'stats' },
       stat(active.graded ? `${active.gradedCorrect}/${active.graded}` : '—', 'first try'),
       stat(`+${active.xp}`, 'points'),
       stat(`${minutes} min`, 'time')),
-    grew.length ? el('div', { class: 'grew' }, ...grew.map((g) => el('div', {}, icons.plant(g.after, 30), el('b', { class: 'serif' }, verseRef(active, g.id)), el('span', { class: 'muted' }, STAGES[g.after])))) : null);
+    grew.length ? el('div', { class: 'grew' }, ...grew.map((g) => el('div', {}, flowerSvg(themeOf(g.id), g.after, 22, { sway: false }), el('b', { class: 'serif' }, verseRef(active, g.id)), el('span', { class: 'muted' }, STAGES[g.after])))) : null,
+    el('p', { class: 'speech' }, active.kind === 'extra' ? 'Nice to see you again.' : 'Same time tomorrow? I’ll be on the fence.'));
   root.replaceChildren(el('div', { class: 'screen' }, main, el('footer', { class: 'actions' }, el('div', { class: 'helpers hidden' }), el('button', { class: 'btn', type: 'button', onclick: onHome }, 'Done'))));
+  chime('done');
 }
 
 const verseRef = (active, id) => active.refs?.[id] ?? id;
