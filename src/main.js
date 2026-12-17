@@ -277,7 +277,7 @@ async function showYou(app) {
     sample: app.verseById.get(app.library.starter_path[0])?.text,
     degraded: store.isDegraded(),
     account: accountCard({
-      ...app.cloud, configured: cloudReady(app),
+      ...app.cloud, configured: !!firebaseConfig, ready: cloudReady(app),
       onSend: (email, error) => sendLink(app, email, error, () => showYou(app)),
       onSignOut: () => signOut(app),
     }),
@@ -610,13 +610,25 @@ async function onSignedIn(app, user) {
   if (!inSession()) go(app, app.view.tab ?? 'today');
 }
 
+// Redraw whatever shows the account state once accounts have loaded (or not).
+function redrawAccount(app) {
+  if (inSession()) return;
+  if (app.view.tab === 'you' && root.querySelector('.account-card')) showYou(app);
+  else if (root.querySelector('.intro .intro-hero')) showIntro(app);
+}
+
 async function startCloud(app) {
+  app.cloud.loading = true;
   try {
     await cloud.initCloud(firebaseConfig);
     app.cloud.ready = true;
   } catch (err) {
     console.warn('Accounts unavailable; carrying on with this device only', err);
+    app.cloud.failed = true;
     return;
+  } finally {
+    app.cloud.loading = false;
+    redrawAccount(app);
   }
   if (cloud.isSignInLink()) {
     const email = cloud.rememberedEmail();
