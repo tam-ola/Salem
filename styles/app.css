@@ -486,3 +486,30 @@ legend.eyebrow { padding: 0 var(--space-1); }
 }
 
 .badge-card .flower.locked { filter: grayscale(1); opacity: 0.35; }
+.typed-blank { font: inherit; color: var(--text); text-align: center; cursor: text; }
+.typed-blank:focus { outline: none; border-bottom-color: var(--accent); background: var(--surface); }
+.typed-blank.ok { border-bottom-color: var(--ok); }
+.typed-blank.wrong { color: var(--bad); text-decoration: line-through 2px; border-bottom-style: dotted; border-bottom-color: var(--bad); }
+.typed-blank.hinted { border-bottom-color: var(--gold); }
+
+/* intro art, chooser, reading */
+.intro-art { display: flex; align-items: flex-end; gap: var(--space-2); }
+.tag-list.chosen { gap: var(--space-1); }
+.read-through { max-width: var(--column); }
+.reading { display: grid; gap: var(--space-3); padding-left: var(--space-6); }
+.reading p { position: relative; margin: 0; font: 400 calc(1.1875rem * var(--text-scale))/1.8 var(--font-scripture); max-width: var(--measure-verse); }
+.vnum-margin { position: absolute; left: calc(-1 * var(--space-6)); top: 0.35em; width: var(--space-5); text-align: right; font: 700 0.6875rem/1 var(--font-ui); color: var(--text-muted); }
+.read-end { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-8) 0 var(--space-4); }
+.read-done { min-height: var(--button-height); padding: 0 var(--space-6); }
+.project-offer { border-top: 1px solid var(--line); padding-top: var(--space-3); display: grid; gap: var(--space-2); }
+.project-offer summary { cursor: pointer; font-weight: 800; color: var(--accent); min-height: var(--tap-min); display: flex; align-items: center; }
+.project-offer[open] { gap: var(--space-3); }
+.account-status { display: flex; align-items: center; gap: var(--space-2); }
+.account-status .dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--accent); }
+.account-status .dot.off { background: var(--gold); }
+.email-in { width: 100%; min-height: var(--button-height); border-radius: var(--radius-pill); border: 1.5px solid var(--line); background: var(--bg); color: var(--text); padding: 0 var(--space-4); font: inherit; }
+.email-in:focus { border-color: var(--accent); outline: none; }
+.verse-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); }
+.verse-actions .known-link { margin-top: var(--space-4); }
+.miss-dot { width: 0.75rem; height: 0.75rem; border-radius: 50%; border: 2px solid var(--gold); flex: none; margin: 0 0.25rem; }
+.refresh-link { align-self: center; margin-top: calc(-1 * var(--space-2)); }

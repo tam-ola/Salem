@@ -17,9 +17,12 @@ export const CHUNK_ABOVE_WORDS = 25;
 const DRAG_START = 7; // px of movement before a press becomes a drag
 
 // Pure: the segments and chips for one presentation of a verse.
-export function buildWordBank(verse, library, seed) {
+// `upto`: for a passage being learned cumulatively, build only its first
+// upto+1 phrases, one phrase at a time.
+export function buildWordBank(verse, library, seed, upto = null) {
   const rand = seededRandom(`wordbank:${seed}`);
-  const texts = verse.word_count > CHUNK_ABOVE_WORDS && verse.chunks.length > 1 ? verse.chunks : [verse.text];
+  const texts = upto != null ? verse.chunks.slice(0, upto + 1)
+    : verse.word_count > CHUNK_ABOVE_WORDS && verse.chunks.length > 1 ? verse.chunks : [verse.text];
   return texts.map((text) => {
     const tokens = tokenize(text);
     const words = tokens.map((t) => ({ label: bareWord(t.display), decoy: false }));
@@ -60,8 +63,8 @@ export const trim = (slots, keep = null) => {
   return out;
 };
 
-export function mount(container, { verse, library, seed, onReady }) {
-  const segments = buildWordBank(verse, library, seed);
+export function mount(container, { verse, library, seed, upto = null, onReady }) {
+  const segments = buildWordBank(verse, library, seed, upto);
   let index = 0;
   let slots = [];
   let gap = null; // index of the selected gap
@@ -85,7 +88,10 @@ export function mount(container, { verse, library, seed, onReady }) {
 
   function draw(settleKey = null) {
     const s = seg();
-    status.textContent = segments.length > 1 ? `Build the verse · part ${index + 1} of ${segments.length}` : 'Build the verse';
+    const total = upto != null ? verse.chunks.length : segments.length;
+    status.textContent = upto != null && total > 1
+      ? (index === upto ? `New phrase · ${upto + 1} of ${total}` : `Phrase ${index + 1} of ${total}`)
+      : segments.length > 1 ? `Build the verse · part ${index + 1} of ${segments.length}` : 'Build the verse';
     count.textContent = `${slots.filter((k) => k != null).length}/${s.wordCount} words`;
     answerLine.replaceChildren(...(slots.length || gap != null
       ? slots.map((key, i) => {

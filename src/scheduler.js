@@ -171,6 +171,25 @@ export function answerCard(card, { correct, durationMs = Infinity, span = 1 }, n
   return withDue({ ...c, ease, ladderPos: pos }, reviewInterval(pos, ease), now);
 }
 
+// Passages (§5) are learned cumulatively over their chunks: phrase 1, then
+// 1-2, then 1-3. Until the whole passage has been built, a correct answer
+// adds the next phrase and brings the card back tomorrow, rather than
+// graduating it. `chunkProgress` is the index of the last phrase included.
+export function passageUpto(card, chunkCount) {
+  return Math.min(card?.chunkProgress ?? 0, Math.max(0, chunkCount - 1));
+}
+
+export function answerPassageStage(card, answer, now, chunkCount) {
+  const upto = passageUpto(card, chunkCount);
+  if (!answer.correct || upto >= chunkCount - 1) {
+    return { ...answerCard(card, answer, now), chunkProgress: upto };
+  }
+  // Correct, with phrases still to add: stay in learning at the one-day step.
+  const base = card.state === 'new' ? answerCard(card, answer, now) : card;
+  const c = { ...base, reps: card.state === 'new' ? base.reps : card.reps + 1, lastResult: 'correct', lastSeen: now, state: 'learning', step: LEARNING_STEPS.length - 1, chunkProgress: upto + 1 };
+  return withDue(c, LEARNING_STEPS[LEARNING_STEPS.length - 1] / DAY, now);
+}
+
 // §4.3: interval >= 21 days and no lapse in the last two reviews.
 export function isHeld(card) {
   return (
@@ -220,8 +239,12 @@ function verseIsDrillable(ctx, verseId) {
   const v = ctx.verseById.get(verseId);
   if (!v || !DRILL_TRACKS.has(v.track)) return false; // explicit reflection exclusion
   const m = ctx.metaById.get(verseId);
-  return !m?.archived && !m?.known;
+  return !m?.archived && !m?.known && !m?.shelved;
 }
+
+// "Not right now" (§21): a new verse set aside for a while, not removed.
+export const SNOOZE_DAYS = 7;
+const isSnoozed = (ctx, id) => (ctx.metaById.get(id)?.snoozedUntil ?? 0) > (ctx.settings.now ?? Date.now());
 
 export const isKnown = (ctx, verseId) => !!ctx.metaById.get(verseId)?.known;
 
@@ -249,13 +272,15 @@ export function interleave(a, b) {
 //   1. verses the user added themselves, oldest first
 //   2. the two starter paths, mixed: one of the owner's, one of the classics
 //   3. the rest of the library, personal and public mixed, in Bible order
-export function newVerseOrder(library) {
+//   0. before all of these, verses the user chose in the intro (§20)
+export function newVerseOrder(library, meta = []) {
+  const chosen = meta.filter((m) => m.chosen).sort((a, b) => (a.chosenAt ?? 0) - (b.chosenAt ?? 0)).map((m) => m.verseId);
   const added = library.verses.filter((v) => v.user_added).sort((a, b) => (a.added_at ?? 0) - (b.added_at ?? 0)).map((v) => v.id);
   const path = interleave(library.starter_path, library.classic_path);
-  const placed = new Set([...added, ...path]);
+  const placed = new Set([...chosen, ...added, ...path]);
   const rest = library.verses.filter((v) => !placed.has(v.id));
   const mixed = interleave(rest.filter((v) => v.collection !== 'public').map((v) => v.id), rest.filter((v) => v.collection === 'public').map((v) => v.id));
-  return [...added, ...path, ...mixed];
+  return [...new Set([...chosen, ...added, ...path, ...mixed])];
 }
 
 // Next verses to introduce. In focus mode only focused verses are offered.
@@ -263,11 +288,11 @@ export function nextNewVerses(ctx, count) {
   if (count <= 0) return [];
   const exclude = new Set(ctx.settings.exclude);
   const focus = ctx.settings.focusIds.length ? new Set(ctx.settings.focusIds) : null;
-  ctx.order ??= newVerseOrder(ctx.library);
+  ctx.order ??= newVerseOrder(ctx.library, [...ctx.metaById.values()]);
   const out = [];
   for (const id of ctx.order) {
     if (out.length >= count) break;
-    if (exclude.has(id) || (focus && !focus.has(id))) continue;
+    if (exclude.has(id) || (focus && !focus.has(id)) || isSnoozed(ctx, id)) continue;
     if (ctx.cardById.has(cardId(id, 'ref2text')) || !verseIsDrillable(ctx, id)) continue;
     out.push(ctx.verseById.get(id));
   }
@@ -332,6 +357,7 @@ export function isComeback(ctx, now, lastSessionAt) {
 // one for new material (persist it only once answered). `practice` items are
 // extra goes at focused verses that are not due; they never reschedule.
 export function assembleSession(ctx, now, { lastSessionAt = null, seed = dayKey(now) } = {}) {
+  ctx.settings.now = now;
   const today = startOfDay(now);
   const rand = seededRandom(`session:${seed}`);
   const due = dueCards(ctx, now);
@@ -406,6 +432,18 @@ export function assembleSession(ctx, now, { lastSessionAt = null, seed = dayKey(
   addNew(SESSION_SIZE);
 
   return { kind: 'daily', items: shuffle(picked, rand) };
+}
+
+// "Test me" (§21): verses set aside by "Refresh my lesson", least recently
+// tested first. Practice only; their schedules stay as they were.
+export const TEST_SIZE = 12;
+export function assembleTest(ctx) {
+  const items = ctx.cards
+    .filter((c) => c.skill === 'ref2text' && c.state !== 'new' && ctx.metaById.get(c.verseId)?.shelved && ctx.verseById.has(c.verseId))
+    .sort((a, b) => (ctx.metaById.get(a.verseId)?.testedAt ?? 0) - (ctx.metaById.get(b.verseId)?.testedAt ?? 0))
+    .slice(0, TEST_SIZE)
+    .map((card) => ({ card, isNew: false }));
+  return { kind: 'test', items };
 }
 
 // Focus graduation (§8): a type-from-memory check of just the focused verses

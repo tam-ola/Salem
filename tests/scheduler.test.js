@@ -296,9 +296,24 @@ test(G, 'exercise type follows state and interval', () => {
 
 test('store', 'a missing setting returns its default; saved values round-trip', async () => {
   const store = await import('../src/store.js');
-  await store.open();
+  await store.open({ name: 'verses-test' });
   equal(await store.getSetting('test-missing-key', 'fallback'), 'fallback');
   await store.setSetting('test-key', 1.15);
   equal(await store.getSetting('test-key', 1), 1.15);
   equal(await store.get('cards', 'no-such-card'), undefined);
+});
+
+test(G, 'passages are learned phrase by phrase: 1, then 1-2, then 1-3, then they graduate', () => {
+  const chunks = 3;
+  let c = S.createCard('psa-91-1-4', 'ref2text', T0);
+  equal(S.passageUpto(c, chunks), 0);
+  c = S.answerPassageStage(c, { correct: true }, T0, chunks);
+  equal([c.state, c.chunkProgress, c.reps], ['learning', 1, 1], 'phrase 1 done, phrase 2 next');
+  near(c.interval, 1, 1e-9, 'comes back tomorrow');
+  const wrong = S.answerPassageStage(c, { correct: false }, c.due, chunks);
+  equal(wrong.chunkProgress, 1, 'a miss keeps the same phrases');
+  c = S.answerPassageStage(c, { correct: true }, c.due, chunks);
+  equal([c.state, c.chunkProgress], ['learning', 2]);
+  c = S.answerPassageStage(c, { correct: true }, c.due, chunks);
+  equal([c.state, c.chunkProgress], ['review', 2], 'the whole passage built: graduates');
 });

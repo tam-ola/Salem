@@ -68,3 +68,42 @@ test(G, 'a session gets one match-up round once three verses have been met, prac
   const extra = planSteps({ kind: 'extra', items: session.items }, verseById, { matchPool: ids });
   equal(extra.filter((s) => s.kind === 'matchup').length, 0, 'only in daily sessions');
 });
+
+test(G, 'verses chosen in the intro are learned first, in the order picked', async () => {
+  const library = await loadLibrary();
+  const meta = [{ verseId: 'jhn-3-16', chosen: true, chosenAt: 2 }, { verseId: 'psa-23-1', chosen: true, chosenAt: 1 }];
+  const order = S.newVerseOrder(library, meta);
+  equal(order.slice(0, 2), ['psa-23-1', 'jhn-3-16']);
+  equal(new Set(order).size, order.length, 'no verse twice');
+  const ctx = S.makeContext({ library, cards: [], meta });
+  equal(S.nextNewVerses(ctx, 2).map((v) => v.id), ['psa-23-1', 'jhn-3-16']);
+});
+
+test(G, 'long-read projects: one new phrase, then it with the two before, then a recap', async () => {
+  const { projectSteps } = await import('../src/sessionplan.js');
+  const library = await loadLibrary();
+  const v = library.verses.find((x) => x.id === '1ki-8-22-53') ?? library.verses.find((x) => x.track === 'reflection' && x.chunks.length > 10);
+  const first = projectSteps(v, 0);
+  equal(first.map((s) => s.kind), ['meet', 'build']);
+  assert(first[1].projectAdvance, 'phrase 1 alone moves the project on');
+  equal(first[1].verse.text, v.chunks[0], 'text is the library\'s own phrase');
+  const later = projectSteps(v, 5);
+  equal(later.map((s) => s.kind), ['meet', 'build', 'build', 'firstletter']);
+  equal(later[2].verse.text, v.chunks.slice(3, 6).join(' '));
+  equal(later.filter((s) => s.projectAdvance).length, 1);
+  assert(later.every((s) => !s.graded), 'projects never touch the daily schedule');
+  equal(later[3].verse.text, v.chunks.slice(0, 6).join(' '));
+});
+
+test(G, 'one long read a week, unread first; honest estimates', async () => {
+  const { weeklyLongRead, projectEstimate } = await import('../src/ui/readthrough.js');
+  const library = await loadLibrary();
+  const t = new Date(2026, 11, 7).getTime();
+  const a = weeklyLongRead(library, new Map(), t);
+  equal(a.track, 'reflection');
+  equal(weeklyLongRead(library, new Map(), t + 2 * S.DAY).id, a.id, 'same all week');
+  const read = new Map([[a.id, { readAt: [t] }]]);
+  assert(weeklyLongRead(library, read, t).id !== a.id, 'a read one gives way to an unread one');
+  equal(projectEstimate(68), 'about 5 months');
+  equal(projectEstimate(10), 'about 3 weeks');
+});

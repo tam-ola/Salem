@@ -10,11 +10,11 @@ import { parseReference, parseBook, referenceMatches } from '../refparse.js';
 import { normalizeText } from '../grading.js';
 import { bookIndex } from '../bible.js';
 
-export const STATUS = { new: 'Not started', rooted: 'Rooted', growing: 'Growing', held: 'Held', known: 'Known', archived: 'Archived' };
+export const STATUS = { new: 'Not started', rooted: 'Rooted', growing: 'Growing', held: 'Held', known: 'Known', past: 'Past verses', archived: 'Archived' };
 const TRACKS = [['verse', 'Verses'], ['passage', 'Passages'], ['reflection', 'Long reads']];
 const COLLECTIONS = [['personal', 'Your verses'], ['public', 'Common verses']];
 const SORTS = [['bible', 'Bible order'], ['mastery', 'Mastery'], ['length', 'Length'], ['recent', 'Recently added']];
-const MASTERY = { held: 0, known: 1, growing: 2, rooted: 3, new: 4, archived: 5 };
+const MASTERY = { held: 0, known: 1, growing: 2, rooted: 3, past: 4, new: 5, archived: 6 };
 
 export const emptyFilters = () => ({ query: '', track: null, collection: null, status: null, theme: null, occasion: null, sort: 'bible', selecting: false, selected: new Set() });
 

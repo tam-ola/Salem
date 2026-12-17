@@ -40,7 +40,7 @@ function longestRun(days) {
   return best;
 }
 
-export function renderProgress(root, { counts, streak, sessions, books, themes, now, onBook, onTheme, go }) {
+export function renderProgress(root, { longReads, counts, streak, sessions, books, themes, now, onBook, onTheme, go }) {
   const dayItems = new Map();
   for (const s of sessions) dayItems.set(s.date, (dayItems.get(s.date) ?? 0) + (s.items ?? 0));
   const { grid, practised } = heatmap(dayItems, now);
@@ -73,6 +73,10 @@ export function renderProgress(root, { counts, streak, sessions, books, themes, 
       el('div', { class: 'row2 muted small' },
         el('span', {}, icons.drop(12), ` ${streak.days === 1 ? '1 day' : `${streak.days} days`} watered · longest run ${longestRun(sessions.filter((s) => s.kind !== 'extra').map((s) => s.date))}`),
         el('span', {}, `${points} points`))),
+    longReads?.total ? el('section', { class: 'card' },
+      el('span', { class: 'eyebrow' }, 'Long reads'),
+      el('p', {}, `${longReads.read} of ${longReads.total} read`, longReads.learning ? `, ${longReads.learning} being learned by heart` : '', '.'),
+      el('p', { class: 'muted small' }, 'Long reads are for reading, not for scores. They are counted here and nowhere else.')) : null,
     el('section', { class: 'card' },
       el('span', { class: 'eyebrow' }, 'Theme badges'),
       el('p', { class: 'muted small' }, 'Each theme has its own flower. Its badge blooms when every verse in the theme is held or known.'),

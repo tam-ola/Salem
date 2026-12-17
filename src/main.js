@@ -3,8 +3,9 @@
 import * as store from './store.js';
 import {
   makeContext, assembleSession, assembleExtraPractice, assembleGraduation, isHeld, dayKey, DAY, SKILLS,
-  nextNewVerses, newVerseRoom, createCard,
+  nextNewVerses, newVerseRoom, createCard, assembleTest, SNOOZE_DAYS,
 } from './scheduler.js';
+import { renderRefresh } from './ui/refresh.js';
 import { planSteps, newVerseBlock, closingStep } from './sessionplan.js';
 import { streak, stageOf } from './progress.js';
 import { normalizeText } from './grading.js';
@@ -18,10 +19,18 @@ import { renderLibrary, emptyFilters } from './ui/library.js';
 import { renderVerseDetail } from './ui/versedetail.js';
 import { renderPicker, renderPickerLoading } from './ui/picker.js';
 import { renderProgress } from './ui/progress.js';
-import { runSession, renderSessionDone, renderGraduationDone } from './ui/session.js';
+import { runSession, renderSessionDone, renderGraduationDone, renderTestDone } from './ui/session.js';
 import { renderWelcome } from './ui/welcome.js';
 import { flowerTheme, timeOfDay } from './ui/garden.js';
 import { setSound } from './ui/sound.js';
+import { renderChooser } from './ui/chooser.js';
+import { renderReadThrough, weeklyLongRead } from './ui/readthrough.js';
+import { accountCard, renderSignIn } from './ui/account.js';
+import { projectSteps } from './sessionplan.js';
+import { newVerseOrder } from './scheduler.js';
+import { createSync } from './sync.js';
+import { firebaseConfig } from './cloud-config.js';
+import * as cloud from './cloud.js';
 
 const SESSION_FORMAT = 2;
 
@@ -73,7 +82,7 @@ const occasionsOf = (v, m) => m?.occasionsOverride ?? v.occasions;
 
 function focusState(app, meta, settings) {
   const metaById = new Map(meta.map((m) => [m.verseId, m]));
-  const drillable = (v) => v.track !== 'reflection' && !metaById.get(v.id)?.archived && !metaById.get(v.id)?.known;
+  const drillable = (v) => v.track !== 'reflection' && !metaById.get(v.id)?.archived && !metaById.get(v.id)?.known && !metaById.get(v.id)?.shelved;
   const s = settings.subject;
   if (s) {
     const ids = app.library.verses.filter((v) => drillable(v) && (s.kind === 'theme' ? themesOf(v, metaById.get(v.id)) : occasionsOf(v, metaById.get(v.id))).includes(s.value)).map((v) => v.id);
@@ -86,7 +95,7 @@ function focusState(app, meta, settings) {
 async function loadState(app) {
   const [cards, meta, settings, sessions] = await Promise.all([store.getCards(), store.getMeta(), readSettings(), store.getSessions()]);
   const focus = focusState(app, meta, settings);
-  const ctx = makeContext({ library: app.library, cards, meta, settings: { skills: SKILLS, focusIds: focus.ids } });
+  const ctx = makeContext({ library: app.library, cards, meta, settings: { skills: SKILLS, focusIds: focus.ids, now: now() } });
   return { cards, meta, settings, sessions, ctx, focus };
 }
 
@@ -97,14 +106,15 @@ function entriesFor(app, cards, meta) {
     const m = metaById.get(verse.id);
     const card = cardByVerse.get(verse.id);
     const stage = stageOf(card);
-    const status = m?.archived ? 'archived' : m?.known ? 'known' : !card || card.state === 'new' ? 'new' : ['new', 'rooted', 'growing', 'held'][stage];
+    const status = m?.archived ? 'archived' : m?.known ? 'known' : m?.shelved ? 'past' : !card || card.state === 'new' ? 'new' : ['new', 'rooted', 'growing', 'held'][stage];
     let norm = app.normCache.get(verse.id);
     if (norm == null) { norm = normalizeText(verse.text); app.normCache.set(verse.id, norm); }
     return { verse, meta: m, card, stage, status, focus: !!m?.focus, themes: themesOf(verse, m), occasions: occasionsOf(verse, m), addedAt: verse.added_at ?? card?.introducedAt ?? 0, norm };
   });
 }
 
-const sessionStreak = (sessions, t) => streak(sessions.filter((s) => s.kind !== 'extra').map((s) => s.date), t);
+// Extra practice and long-read projects do not count toward the streak (§6.3).
+const sessionStreak = (sessions, t) => streak(sessions.filter((s) => s.kind !== 'extra' && s.kind !== 'project').map((s) => s.date), t);
 
 // ---------------------------------------------------------------- navigation
 
@@ -158,6 +168,21 @@ async function showToday(app) {
   });
   const st = sessionStreak(sessions, t);
 
+  // This week's long read stays the same all week (§6.1).
+  const week = Math.floor((t - new Date(2024, 0, 1).getTime()) / (7 * DAY));
+  const weekly = await store.getSetting('weeklyRead', null);
+  let longRead = weekly?.week === week ? app.verseById.get(weekly.id) : null;
+  if (!longRead) {
+    longRead = weeklyLongRead(app.library, metaById, t);
+    if (longRead) await store.setSetting('weeklyRead', { week, id: longRead.id });
+  }
+  const weekStart = new Date(2024, 0, 1).getTime() + week * 7 * DAY; // weeks start on Monday
+  const readThisWeek = !!longRead && (metaById.get(longRead.id)?.readAt ?? []).some((r) => r >= weekStart);
+  const projects = meta.filter((m) => m.project && !m.project.doneAt && app.verseById.has(m.verseId)).map((m) => {
+    const v = app.verseById.get(m.verseId);
+    return { id: v.id, reference: v.reference, phrase: m.project.phrase, phrases: v.chunks.length };
+  });
+
   // The welcome shows once each time the app opens.
   if (!app.welcomed) {
     app.welcomed = true;
@@ -182,6 +207,14 @@ async function showToday(app) {
     onExtra: () => begin(app, planFor(app, assembleExtraPractice(ctx, t, { seed })), cards, t),
     onGraduate: () => begin(app, planFor(app, assembleGraduation(ctx)), cards, t),
     onStopFocus: () => stopFocus(app, focus.ids).then(() => showToday(app)),
+    longRead: longRead ? { reference: longRead.reference, verses: longRead.verse_span, read: readThisWeek } : null,
+    projects,
+    lessonCount: ref2text.filter((c) => !metaById.get(c.verseId)?.known && !metaById.get(c.verseId)?.shelved).length,
+    pastCount: ref2text.filter((c) => metaById.get(c.verseId)?.shelved && c.state !== 'new').length,
+    onRefresh: () => showRefresh(app),
+    onTest: () => begin(app, planFor(app, assembleTest(ctx)), cards, t),
+    onLongRead: () => showRead(app, longRead.id, () => showToday(app)),
+    onProject: (id) => beginProject(app, id),
     go: (tab) => go(app, tab),
   });
 }
@@ -192,15 +225,46 @@ async function stopFocus(app, ids) {
 }
 
 function showIntro(app) {
-  const ref = (id) => app.verseById.get(id)?.reference ?? '';
   renderIntro(root, {
-    firsts: { starter: ref(app.library.starter_path[0]), classic: ref(app.library.classic_path[0]) },
+    canSignIn: cloudReady(app),
+    onSignIn: () => showSignIn(app, { back: () => showIntro(app) }),
     onSkip: async () => { await store.setSetting('introDone', true); showToday(app); },
-    onFinish: async () => {
-      await store.setSetting('introDone', true);
-      const { cards, ctx } = await loadState(app);
+    onPopular: () => startFirstSession(app),
+    onChoose: () => showChooser(app, { query: '', selected: [], focus: false }),
+  });
+}
+
+async function startFirstSession(app) {
+  await store.setSetting('introDone', true);
+  const { cards, ctx } = await loadState(app);
+  const t = now();
+  begin(app, planFor(app, assembleSession(ctx, t, { seed: `${dayKey(t)}#intro` }), cards), cards, t);
+}
+
+// Choose the verses to start with (§20).
+async function showChooser(app, state) {
+  // Renders can overlap (typing, tapping); only the latest one may draw.
+  const ticket = (app.chooserTicket = (app.chooserTicket ?? 0) + 1);
+  app.chooserMeta ??= await store.getMeta();
+  if (ticket !== app.chooserTicket) return;
+  const meta = app.chooserMeta;
+  const metaById = new Map(meta.map((m) => [m.verseId, m]));
+  const drillable = app.library.verses.filter((v) => v.track !== 'reflection' && !metaById.get(v.id)?.archived);
+  const ok = new Set(drillable.map((v) => v.id));
+  const suggested = newVerseOrder(app.library).filter((id) => ok.has(id)).slice(0, 30).map((id) => app.verseById.get(id));
+  renderChooser(root, {
+    verses: drillable, suggested, state,
+    onState: (next) => showChooser(app, next),
+    onBack: () => showIntro(app),
+    onAddFromBible: (q) => showPicker(app, q, {
+      onBack: () => showChooser(app, state),
+      onDone: (id) => showChooser(app, { ...state, selected: state.selected.includes(id) ? state.selected : [...state.selected, id] }),
+    }),
+    onStart: async (ids) => {
+      app.chooserMeta = null;
       const t = now();
-      begin(app, planFor(app, assembleSession(ctx, t, { seed: `${dayKey(t)}#intro` }), cards), cards, t);
+      for (const [i, id] of ids.entries()) await store.updateMeta(id, { chosen: true, chosenAt: t + i, archived: false });
+      startFirstSession(app);
     },
   });
 }
@@ -209,9 +273,14 @@ async function showYou(app) {
   const settings = await readSettings();
   applyAppearance(settings);
   renderSettings(root, {
-    settings,
+    settings: { ...settings, signedIn: !!app.cloud.user },
     sample: app.verseById.get(app.library.starter_path[0])?.text,
     degraded: store.isDegraded(),
+    account: accountCard({
+      ...app.cloud, configured: cloudReady(app),
+      onSend: (email, error) => sendLink(app, email, error, () => showYou(app)),
+      onSignOut: () => signOut(app),
+    }),
     onChange: async (name, value) => { await store.setSetting(name, value); showYou(app); },
     onIntro: async () => { await store.setSetting('introDone', false); go(app, 'today'); },
     go: (tab) => go(app, tab),
@@ -262,25 +331,27 @@ async function showDetail(app, id, { editingTags = false } = {}) {
       showDetail(app, id);
     },
     onNote: (text) => store.updateMeta(id, { note: text }),
+    onRead: () => showRead(app, id, () => showDetail(app, id)),
     onTags: async (key, list) => { await store.updateMeta(id, { [key]: list }); showDetail(app, id, { editingTags: true }); },
     go: (tab) => go(app, tab),
   });
 }
 
-async function showPicker(app, query = '') {
+async function showPicker(app, query = '', { onBack = null, onDone = null } = {}) {
   let state = { query, book: null, chapter: null, start: null, end: null, error: null, focus: false };
   const r = parseReference(query);
   if (r) {
     state = { ...state, book: r.book, chapter: r.chapter };
     if (r.segments) state = { ...state, start: r.segments[0].start, end: r.segments[0].end };
   }
-  const back = () => showLibrary(app);
+  const back = onBack ?? (() => showLibrary(app));
+  const done = onDone ?? ((id) => showDetail(app, id));
   renderPickerLoading(root, { onBack: back });
   let kjv;
   try {
     kjv = await loadKjv();
   } catch (err) {
-    return renderPickerLoading(root, { error: err.message, onBack: back, onRetry: () => showPicker(app, query) });
+    return renderPickerLoading(root, { error: err.message, onBack: back, onRetry: () => showPicker(app, query, { onBack, onDone }) });
   }
   const draw = (s) => {
     const ch = s.book && s.chapter ? kjv[bookIndex(s.book)]?.chapters[s.chapter - 1] : null;
@@ -290,13 +361,13 @@ async function showPicker(app, query = '') {
       kjv, library: app.library, state: s,
       onState: draw,
       onBack: back,
-      onOpen: async (id) => { await store.updateMeta(id, { archived: false }); showDetail(app, id); },
+      onOpen: async (id) => { await store.updateMeta(id, { archived: false }); done(id); },
       onAdd: async (book, chapter, start, end) => {
         const verse = buildUserVerse(kjv, book, chapter, start, end, now());
         await store.putUserVerse(verse);
         await store.updateMeta(verse.id, { addedAt: now(), archived: false });
         await refreshLibrary(app);
-        showDetail(app, verse.id);
+        done(verse.id);
       },
     });
   };
@@ -323,7 +394,10 @@ async function showProgress(app) {
     const inTheme = drill.filter((e) => e.themes.includes(theme));
     return { theme, total: inTheme.length, done: inTheme.filter(done).length };
   });
+  const reads = meta.filter((m) => m.readAt?.length && app.verseById.get(m.verseId)?.track === 'reflection').length;
+  const learningProjects = meta.filter((m) => m.project && !m.project.doneAt).length;
   renderProgress(root, {
+    longReads: { read: reads, learning: learningProjects, total: app.library.verses.filter((v) => v.track === 'reflection').length },
     counts: { held: drill.filter((e) => e.status === 'held').length, known: drill.filter((e) => e.status === 'known').length, growing: drill.filter(started).length },
     streak: sessionStreak(sessions, now()),
     sessions, books, themes, now: now(),
@@ -341,10 +415,10 @@ async function begin(app, plan, cards, t) {
   const stagesBefore = {};
   const refs = {};
   for (const c of cards) if (c.skill === 'ref2text' && verseIds.has(c.verseId)) stagesBefore[c.verseId] = stageOf(c);
-  for (const id of verseIds) refs[id] = app.verseById.get(id).reference;
+  for (const st of plan.steps) refs[st.verseId] ??= (app.verseById.get(st.verseId) ?? st.verse)?.reference ?? st.verseId;
   const active = {
     format: SESSION_FORMAT, date: dayKey(t), kind: plan.kind, startedAt: t, realStartedAt: Date.now(),
-    steps: plan.steps, index: 0, xp: 0, graded: 0, gradedCorrect: 0, stagesBefore, refs,
+    steps: plan.steps, index: 0, xp: 0, graded: 0, gradedCorrect: 0, stagesBefore, refs, projectId: plan.projectId ?? null,
   };
   await store.setSetting('activeSession', active);
   play(app, active, sessionStreak(await store.getSessions(), t).days);
@@ -352,8 +426,9 @@ async function begin(app, plan, cards, t) {
 
 // "I already know this verse": mark it, then find a verse they don't know to
 // take its place, if today's allowance of new verses has room.
-async function replaceKnown(app, verse, active) {
-  await store.updateMeta(verse.id, { known: true, knownAt: now() });
+async function replaceKnown(app, verse, active, swap = 'known') {
+  if (swap === 'later') await store.updateMeta(verse.id, { snoozedUntil: now() + SNOOZE_DAYS * DAY });
+  else await store.updateMeta(verse.id, { known: true, knownAt: now() });
   if (active.kind !== 'daily') return [];
   const { ctx } = await loadState(app);
   const inSession = new Set(active.steps.map((s) => s.verseId));
@@ -375,7 +450,7 @@ function play(app, active, streakDays) {
     onSave: (next) => store.setSetting('activeSession', next),
     onExit: () => showToday(app),
     onDone: (done) => finish(app, done),
-    onKnown: (verse, current) => replaceKnown(app, verse, current),
+    onKnown: (verse, current, swap) => replaceKnown(app, verse, current, swap),
   });
 }
 
@@ -387,6 +462,26 @@ async function finish(app, done) {
   });
   if (done.kind === 'daily' || done.kind === 'comeback') await store.setSetting('lastSessionDate', dayKey(t));
   await store.setSetting('activeSession', null);
+  if (done.kind === 'project') {
+    const m = (await store.getMeta()).find((x) => x.verseId === done.projectId);
+    const v = app.verseById.get(done.projectId);
+    let lead = 'Practice saved. The same phrase comes up next time.';
+    if (m?.project && v && done.projectOk) {
+      const phrase = m.project.phrase + 1;
+      const finished = phrase >= v.chunks.length;
+      await store.updateMeta(v.id, { project: { ...m.project, phrase: Math.min(phrase, v.chunks.length), lastAt: t, ...(finished ? { doneAt: t } : {}) } });
+      lead = finished ? `You have learned all of ${v.reference}. A remarkable thing.` : `Phrase ${phrase} of ${v.chunks.length} is learned. Phrase ${phrase + 1} is next time.`;
+    }
+    return renderSessionDone(root, { active: done, themeOf: () => 'peace', lead, onHome: () => showToday(app) });
+  }
+  if (done.kind === 'test') {
+    for (const [id, ok] of Object.entries(done.results ?? {})) await store.updateMeta(id, { testedAt: t, lastTestOk: ok });
+    return renderTestDone(root, {
+      active: done,
+      onBringBack: async (ids) => { for (const id of ids) await store.updateMeta(id, { shelved: false }); showToday(app); },
+      onHome: () => showToday(app),
+    });
+  }
   if (done.kind === 'graduation') {
     const subject = await store.getSetting('subject', null);
     return renderGraduationDone(root, {
@@ -407,15 +502,144 @@ async function finish(app, done) {
   renderSessionDone(root, { active: done, themeOf, onHome: () => showToday(app) });
 }
 
+// ---------------------------------------------------------------- refresh my lesson
+
+async function showRefresh(app) {
+  const { cards, meta } = await loadState(app);
+  const metaById = new Map(meta.map((m) => [m.verseId, m]));
+  const current = [...new Set(cards.filter((c) => c.skill === 'ref2text' && app.verseById.has(c.verseId)).map((c) => c.verseId))]
+    .filter((id) => { const m = metaById.get(id); return !m?.known && !m?.archived && !m?.shelved; });
+  renderRefresh(root, {
+    count: current.length,
+    onCancel: () => showToday(app),
+    onConfirm: async () => {
+      const t = now();
+      for (const id of current) await store.updateMeta(id, { shelved: true, shelvedAt: t, focus: false });
+      await store.setSetting('activeSession', null);
+      await store.setSetting('subject', null);
+      showToday(app);
+    },
+  });
+}
+
+// ---------------------------------------------------------------- long reads
+
+async function showRead(app, id, back) {
+  const meta = await store.getMeta();
+  const m = meta.find((x) => x.verseId === id);
+  renderReadThrough(root, {
+    verse: app.verseById.get(id), meta: m,
+    activeProjects: meta.filter((x) => x.project && !x.project.doneAt).length,
+    onBack: back,
+    onRead: async () => { await store.updateMeta(id, { readAt: [...(m?.readAt ?? []), now()] }); back(); },
+    onStartProject: async () => { await store.updateMeta(id, { project: { phrase: 0, startedAt: now() } }); beginProject(app, id); },
+  });
+}
+
+async function beginProject(app, id) {
+  const m = (await store.getMeta()).find((x) => x.verseId === id);
+  const v = app.verseById.get(id);
+  if (!m?.project || !v) return showToday(app);
+  const steps = projectSteps(v, m.project.phrase);
+  begin(app, { kind: 'project', steps, newRefs: [], practice: 0, projectId: id }, [], now());
+}
+
+// ---------------------------------------------------------------- account
+
+const cloudReady = (app) => !!firebaseConfig && app.cloud.ready;
+
+async function sendLink(app, email, error, redraw) {
+  if (!email) { app.cloud.error = error; return redraw(); }
+  app.cloud = { ...app.cloud, busy: true, error: null };
+  redraw();
+  try {
+    await cloud.sendSignInLink(email);
+    app.cloud = { ...app.cloud, busy: false, sentTo: email };
+  } catch (err) {
+    console.warn(err);
+    app.cloud = { ...app.cloud, busy: false, error: 'The link could not be sent. Check the address and your connection, then try again.' };
+  }
+  redraw();
+}
+
+function showSignIn(app, { confirm = false, back = null } = {}) {
+  const redraw = () => showSignIn(app, { confirm, back });
+  renderSignIn(root, {
+    confirm, sentTo: confirm ? null : app.cloud.sentTo, busy: app.cloud.busy, error: app.cloud.error, onBack: back,
+    onSubmit: async (email, error) => {
+      if (!confirm) return sendLink(app, email, error, redraw);
+      if (!email) { app.cloud.error = error; return redraw(); }
+      try { await cloud.completeSignIn(email); } catch (err) {
+        console.warn(err);
+        app.cloud.error = 'That link has expired or was already used. Ask for a new one.';
+        return showSignIn(app, { back: () => showToday(app) });
+      }
+    },
+  });
+}
+
+async function signOut(app) {
+  await app.sync?.flush();
+  app.sync?.stop();
+  app.sync = null;
+  await cloud.signOutCloud();
+  await store.clearAll(); // the account keeps everything; this device forgets it
+  app.cloud = { ...app.cloud, user: null, sentTo: null };
+  app.welcomed = true;
+  await refreshLibrary(app);
+  go(app, 'today');
+}
+
+const inSession = () => !!root.querySelector('.session');
+
+async function onSignedIn(app, user) {
+  app.cloud = { ...app.cloud, user, sentTo: null, error: null, status: 'saving' };
+  const previous = await store.getSetting('accountUid', null);
+  // A different person signed in on this device: start from their account.
+  if (previous && previous !== user.uid) await store.clearAll();
+  await store.setLocal('accountUid', user.uid);
+  app.sync?.stop();
+  app.sync = createSync(cloud.remoteFor(user.uid), {
+    onStatus: (status) => {
+      app.cloud.status = navigator.onLine === false ? 'offline' : status;
+      if (app.view.tab === 'you' && !inSession() && root.querySelector('.email-in, .account-status')) showYou(app);
+    },
+  });
+  try { await app.sync.start(); } catch (err) { console.warn('Sync could not start', err); app.cloud.status = 'offline'; }
+  await refreshLibrary(app);
+  if (!inSession()) go(app, app.view.tab ?? 'today');
+}
+
+async function startCloud(app) {
+  try {
+    await cloud.initCloud(firebaseConfig);
+    app.cloud.ready = true;
+  } catch (err) {
+    console.warn('Accounts unavailable; carrying on with this device only', err);
+    return;
+  }
+  if (cloud.isSignInLink()) {
+    const email = cloud.rememberedEmail();
+    if (email) { try { await cloud.completeSignIn(email); } catch (err) { console.warn(err); } } else showSignIn(app, { confirm: true });
+  }
+  cloud.onUser((user) => {
+    if (user) onSignedIn(app, user);
+    else { app.sync?.stop(); app.sync = null; app.cloud.user = null; }
+  });
+}
+
 async function start() {
   try {
     const res = await fetch('./data/library.json');
     if (!res.ok) throw new Error(`could not load data/library.json (HTTP ${res.status}). Check that the data folder was uploaded next to index.html.`);
     const base = await res.json();
     await store.open();
-    const app = { base, baseIds: new Set(base.verses.map((v) => v.id)), normCache: new Map(), view: { tab: 'today' } };
+    const app = { base, baseIds: new Set(base.verses.map((v) => v.id)), normCache: new Map(), view: { tab: 'today' }, cloud: { ready: false, user: null, status: 'saved' } };
     await refreshLibrary(app);
     await showToday(app);
+    // Accounts load after the first screen, so a slow or blocked connection
+    // never stops the app from opening.
+    if (firebaseConfig) startCloud(app);
   } catch (err) {
     console.error(err);
     root.replaceChildren();

@@ -27,7 +27,7 @@ export function mount(container, { verse, onReady }) {
   const text = el('p', { class: 'verse reveal' });
   const after = el('div', { class: 'stack' });
   container.replaceChildren(
-    el('span', { class: 'eyebrow' }, 'New verse · meet it'),
+    el('span', { class: 'eyebrow' }, verse.project ? 'New phrase · meet it' : verse.stage ? `New verse · ${verse.stage.k + 1} of ${verse.stage.n} in this passage` : 'New verse · meet it'),
     el('h2', { class: 'ref' }, verse.reference),
     bibleStrip(verse.book),
     text,

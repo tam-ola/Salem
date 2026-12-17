@@ -18,7 +18,7 @@ function greeting(t) {
 }
 
 export function renderToday(root, props) {
-  const { now, time, held, known, plants, streak, plan, focus, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onGraduate, onStopFocus, go } = props;
+  const { longRead, projects = [], lessonCount = 0, pastCount = 0, onRefresh, onTest, onLongRead, onProject, now, time, held, known, plants, streak, plan, focus, canResume, extraAvailable, degraded, clockNote, onStart, onResume, onExtra, onGraduate, onStopFocus, go } = props;
 
   const header = el('h1', { class: 'display greet' }, greeting(now));
 
@@ -81,7 +81,23 @@ export function renderToday(root, props) {
     el('p', { class: 'muted small' }, 'Each verse grows the flower of its first theme.'));
 
   const scene = gardenScene({ time, rain: streak.wateredToday, plants: plants.slice(0, 9), height: 190 });
-  const main = el('main', { class: 'scroll home' }, scene, header, heldBlock, todayCard, focusCard, streakCard, gardenCard);
+  // A long read for the week: quiet, no score, no count (§6).
+  const readCard = longRead ? card(null,
+    el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'This week’s long read'), longRead.read ? el('span', { class: 'muted small' }, 'Read') : null),
+    el('p', {}, el('b', { class: 'serif' }, longRead.reference), el('span', { class: 'muted' }, ` · ${longRead.verses} verses`)),
+    el('button', { class: 'ghost', type: 'button', onclick: onLongRead }, longRead.read ? 'Read it again' : 'Read it')) : null;
+  const projectCards = projects.map((p) => card(null,
+    el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'Learning by heart'), el('span', { class: 'muted small' }, `phrase ${Math.min(p.phrase + 1, p.phrases)} of ${p.phrases}`)),
+    el('p', {}, el('b', { class: 'serif' }, p.reference)),
+    el('span', { class: 'mini-bar' }, el('i', { style: `width:${(p.phrase / p.phrases) * 100}%` })),
+    el('button', { class: 'ghost', type: 'button', onclick: () => onProject(p.id) }, 'Practise the next phrase')));
+  // "Refresh my lesson" and the past verses it leaves behind (§21).
+  const refresh = lessonCount ? el('button', { class: 'ghost plain refresh-link', type: 'button', onclick: onRefresh }, 'Refresh my lesson') : null;
+  const pastCard = pastCount ? card(null,
+    el('div', { class: 'row2' }, el('span', { class: 'eyebrow' }, 'Past verses'), el('span', { class: 'muted small' }, `${pastCount} verse${pastCount === 1 ? '' : 's'}`)),
+    el('p', { class: 'muted small' }, 'Verses from earlier lessons. Test yourself any time to keep them fresh.'),
+    el('button', { class: 'ghost', type: 'button', onclick: onTest }, 'Test me')) : null;
+  const main = el('main', { class: 'scroll home' }, scene, header, heldBlock, todayCard, refresh, focusCard, ...projectCards, pastCard, streakCard, readCard, gardenCard);
   if (degraded) main.append(el('p', { class: 'warning', role: 'status' }, 'This browser is not letting the app save, so progress will be lost when the tab closes. A private window is the usual cause.'));
   if (clockNote) main.append(el('p', { class: 'muted small center' }, clockNote));
 

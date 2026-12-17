@@ -21,7 +21,7 @@ function whenNext(card, now) {
 }
 
 export function renderVerseDetail(root, props) {
-  const { entry: e, cards, allThemes, allOccasions, now, onBack, onToggle, onNote, onTags, go } = props;
+  const { entry: e, cards, allThemes, allOccasions, now, onBack, onToggle, onNote, onTags, onRead, go } = props;
   const v = e.verse;
   const m = e.meta ?? {};
 
@@ -30,7 +30,7 @@ export function renderVerseDetail(root, props) {
     return el('div', { class: 'skill' }, el('span', {}, SKILL_NAMES[skill]), el('span', { class: 'muted' }, whenNext(c, now)));
   }));
 
-  const note = el('textarea', { id: `note-${v.id}`, class: 'note-field', rows: '3', placeholder: 'Only you see this. It stays on this device.' }, m.note ?? '');
+  const note = el('textarea', { id: `note-${v.id}`, class: 'note-field', rows: '3', placeholder: 'Only you can see this note.' }, m.note ?? '');
   let noteTimer = null;
   note.addEventListener('input', () => { clearTimeout(noteTimer); noteTimer = setTimeout(() => onNote(note.value), 400); });
 
@@ -69,7 +69,9 @@ export function renderVerseDetail(root, props) {
     bibleStrip(v.book),
     el('p', { class: 'verse' }, verseText(v.text)),
     v.gloss ? el('p', { class: 'gloss' }, el('b', {}, 'In plain words: '), v.gloss) : null,
-    v.track === 'reflection' ? el('p', { class: 'muted small' }, `A long read: ${v.verse_span} verses, ${v.word_count} words. Long reads are not part of daily practice.`) : null,
+    v.track === 'reflection' ? el('div', { class: 'stack-sm' },
+      el('p', { class: 'muted small' }, `A long read: ${v.verse_span} verses, ${v.word_count} words. Long reads are for reading, outside daily practice.`),
+      el('button', { class: 'ghost', type: 'button', onclick: onRead }, 'Read it, or learn it by heart')) : null,
     v.subverse ? el('p', { class: 'muted small' }, `You marked part ${v.subverse} of this verse. Practice uses the whole verse for now.`) : null,
     drillable ? el('section', { class: 'card' }, el('span', { class: 'eyebrow' }, 'Progress'), skills) : null,
     el('section', { class: 'card' }, el('span', { class: 'eyebrow' }, 'Tags'), tagsBox),
@@ -77,6 +79,7 @@ export function renderVerseDetail(root, props) {
     el('section', { class: 'card actions-card' },
       drillable ? action('Focus on this verse', m.focus, 'focus', 'It gets most of each session until you graduate it.') : null,
       drillable ? action('I already know this verse', m.known, 'known', m.known ? 'Out of practice. Switch off to learn it again.' : 'Takes it out of practice. A new verse takes its place.') : null,
+      drillable && e.card ? action('Past verse', m.shelved, 'shelved', m.shelved ? 'Out of daily practice; included in Test me. Switch off to practise it again.' : 'Set it aside from daily practice. It stays in Test me.') : null,
       action('Archive', m.archived, 'archived', m.archived ? 'Hidden from practice and the library list. History kept.' : 'Hide it. Its history is kept if you bring it back.')),
     el('p', { class: 'muted small' }, `${v.collection === 'personal' ? (v.user_added ? 'Added by you' : 'From your own lists') : 'From the common memory-verse lists'} · ${v.word_count} words${e.stage != null && e.status !== 'known' ? ` · ${STAGES[e.stage]}` : ''}`));
   root.replaceChildren(el('div', { class: 'screen has-tabs' }, main, tabbar('library', go)));

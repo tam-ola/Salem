@@ -2,7 +2,7 @@
 // (private browsing, eviction, a blocked open) the app falls back to an
 // in-memory store for the rest of the visit and says so. See SPEC.md §3.3, §13.
 
-const DB_NAME = 'verses';
+let dbName = 'verses'; // tests open a separate database
 const DB_VERSION = 2; // 2 adds userVerses (verses the user added from the full Bible)
 export const SCHEMA_VERSION = 2;
 
@@ -31,7 +31,7 @@ function fallBack(reason) {
 
 function openDb() {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    const req = indexedDB.open(dbName, DB_VERSION);
     req.onupgradeneeded = () => {
       const d = req.result;
       for (const [name, opts] of Object.entries(STORES)) {
@@ -46,7 +46,8 @@ function openDb() {
 
 // Returns { persistent, degraded }. `persistent` is whether the browser
 // granted durable storage; `degraded` is a reason string when in memory.
-export async function open() {
+export async function open({ name = 'verses' } = {}) {
+  dbName = name;
   try {
     if (!('indexedDB' in globalThis)) throw new Error('IndexedDB not supported');
     db = await openDb();
@@ -103,7 +104,20 @@ export function get(storeName, key) {
   );
 }
 
-export function putAll(storeName, records) {
+// Change listeners (the account sync). Each record is stamped with when it
+// last changed, so two devices can be merged record by record.
+const listeners = new Set();
+export const onChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+
+// `fromSync`: written by the sync itself; keep its stamp and do not echo it back.
+export async function putAll(storeName, records, { fromSync = false } = {}) {
+  if (!records.length) return;
+  const stamped = fromSync ? records : records.map((r) => ({ ...r, _updated: Date.now() }));
+  await writeAll(storeName, stamped);
+  if (!fromSync) for (const fn of listeners) { try { fn(storeName, stamped); } catch (err) { console.warn(err); } }
+}
+
+function writeAll(storeName, records) {
   return withFallback(
     () => run(storeName, 'readwrite', (s) => { for (const r of records) s.put(r); }),
     (m) => {
@@ -117,6 +131,11 @@ export function putAll(storeName, records) {
 }
 
 export const put = (storeName, record) => putAll(storeName, [record]);
+
+// Remove everything from this device (signing out on a shared device).
+export async function clearAll() {
+  for (const name of Object.keys(STORES)) await clear(name);
+}
 
 export function clear(storeName) {
   return withFallback(
@@ -140,7 +159,9 @@ export async function updateMeta(verseId, changes) {
   await put('verseMeta', next);
   return next;
 }
-export const addSession = (session) => putAll('sessions', [session]);
+// Sessions carry their own id (`uid`) so sessions from two devices never clash.
+const newUid = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+export const addSession = (session) => putAll('sessions', [{ uid: newUid(), ...session }]);
 export const getSessions = () => getAll('sessions');
 
 export async function getSetting(key, fallback = undefined) {
@@ -149,6 +170,8 @@ export async function getSetting(key, fallback = undefined) {
 }
 
 export const setSetting = (key, value) => put('settings', { key, value });
+// A setting for this device only, never sent to the account.
+export const setLocal = (key, value) => putAll('settings', [{ key, value }], { fromSync: true });
 
 // ---------------------------------------------------------------- export / import
 

@@ -33,7 +33,11 @@ export function buildBlanks(verse, library, seed, ratio = 0.3) {
   return { tokens, blanks, bank };
 }
 
-export function mount(container, { verse, library, seed, ratio = 0.3, onReady }) {
+export function mount(container, opts) {
+  return opts.typed ? mountTyped(container, opts) : mountBanked(container, opts);
+}
+
+function mountBanked(container, { verse, library, seed, ratio = 0.3, onReady }) {
   const { tokens, blanks, bank } = buildBlanks(verse, library, seed, ratio);
   const filled = new Map(); // token index -> bank key
   const hinted = new Set();
@@ -129,6 +133,87 @@ export function mount(container, { verse, library, seed, ratio = 0.3, onReady })
       draw();
       if (correct) return { final: true, correct, sheet: { kind: 'ok', title: hints ? 'You got there' : 'Word perfect', body: hints ? `With ${hints} hint${hints > 1 ? 's' : ''}.` : 'Every word in place.' } };
       const modern = [...marks.values()].includes('modern');
+      return { final: true, correct, sheet: { kind: 'bad', title: 'Nearly', body: modern ? 'Some words are the modern form. The KJV word is shown under each one.' : 'The right word is shown under each one you missed.' } };
+    },
+    next: () => false,
+  };
+}
+
+// The 60% tier: type each missing word (SPEC.md §5, tier 3). Each box is as
+// wide as its hidden word, so the line never reflows. Enter moves on.
+function mountTyped(container, { verse, seed, ratio = 0.6, onReady }) {
+  const tokens = tokenize(verse.text);
+  const blanks = chooseBlanks(tokens, ratio, seed);
+  const inputs = new Map(); // token index -> input
+  const hinted = new Set();
+  let checked = false;
+  let hints = 0;
+  let busy = false;
+
+  const text = el('div', { class: 'blanks-text verse typed' });
+  container.replaceChildren(
+    el('span', { class: 'eyebrow' }, 'Type the missing words'),
+    el('h2', { class: 'ref ref-sm' }, verse.reference),
+    text,
+    el('p', { class: 'muted small typing-note' }, 'Spelling help is off, so thou stays thou. Enter moves to the next gap.'));
+
+  const ready = () => blanks.every((i) => inputs.get(i).value.trim());
+  tokens.forEach((t, i) => {
+    if (i) text.append(' ');
+    if (!blanks.includes(i)) { text.append(verseText(t.display)); return; }
+    const { pre, core, post } = splitWord(t.display);
+    const input = el('input', {
+      class: 'blank typed-blank', type: 'text', style: `--w:${core.length}`, 'aria-label': `Missing word ${blanks.indexOf(i) + 1} of ${blanks.length}`,
+      autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'next',
+    });
+    input.addEventListener('input', () => onReady(!checked && !busy && ready()));
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const next = blanks[blanks.indexOf(i) + 1];
+      if (next != null) inputs.get(next).focus();
+    });
+    inputs.set(i, input);
+    text.append(el('span', { class: 'blank-word' }, el('span', {}, pre, input, post)));
+  });
+  onReady(false);
+
+  const mark = (i, kind) => {
+    const input = inputs.get(i);
+    input.classList.add(isAccepted(kind) ? 'ok' : 'wrong');
+    if (!isAccepted(kind)) input.parentElement.parentElement.append(el('span', { class: 'expected-under' }, verseText(splitWord(tokens[i].display).core)));
+  };
+
+  return {
+    get hints() { return hints; },
+    get wordCount() { return blanks.length; },
+    async hint() {
+      if (checked || busy) return;
+      const target = blanks.find((i) => normalizeWord(inputs.get(i).value) !== tokens[i].norm);
+      if (target == null) return;
+      busy = true;
+      onReady(false);
+      const word = bareWord(tokens[target].display);
+      await deliver(inputs.get(target), verseText(word));
+      inputs.get(target).value = word;
+      inputs.get(target).classList.add('hinted');
+      hinted.add(target);
+      hints++;
+      busy = false;
+      onReady(ready());
+    },
+    giveUp() {
+      checked = true;
+      for (const i of blanks) { inputs.get(i).value = bareWord(tokens[i].display); inputs.get(i).disabled = true; }
+      return { final: true, correct: false, sheet: { kind: 'info', title: 'Here it is', body: el('div', {}, el('p', { class: 'verse' }, verseText(verse.text)), el('p', {}, 'Read it through once. It will come back later in this session.')) } };
+    },
+    check() {
+      checked = true;
+      const kinds = blanks.map((i) => [i, matchWord(tokens[i].norm, normalizeWord(inputs.get(i).value))]);
+      for (const [i, kind] of kinds) { inputs.get(i).disabled = true; mark(i, kind); }
+      const correct = kinds.every(([, k]) => isAccepted(k));
+      if (correct) return { final: true, correct, sheet: { kind: 'ok', title: hints ? 'You got there' : 'Word perfect', body: hints ? `With ${hints} hint${hints > 1 ? 's' : ''}.` : 'Every word typed from memory.' } };
+      const modern = kinds.some(([, k]) => k === 'modern');
       return { final: true, correct, sheet: { kind: 'bad', title: 'Nearly', body: modern ? 'Some words are the modern form. The KJV word is shown under each one.' : 'The right word is shown under each one you missed.' } };
     },
     next: () => false,
