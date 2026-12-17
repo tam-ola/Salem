@@ -1,17 +1,13 @@
 // Firebase settings for signing in and saving progress to an account.
-// Leave as null and the app works on this device only, exactly as before.
+// Set to null to switch accounts off; the app then works on each device only.
 //
-// To switch accounts on, follow LOGIN-SETUP.md and paste your project's web
-// app settings here. These values are meant to be public: your data is
-// protected by the security rules in firestore.rules, not by hiding these.
-export const firebaseConfig = null;
-
-// Example of what goes here (from Firebase console -> Project settings ->
-// Your apps -> Web app -> SDK setup and configuration -> Config):
-//
-// export const firebaseConfig = {
-//   apiKey: 'AIza...',
-//   authDomain: 'your-project.firebaseapp.com',
-//   projectId: 'your-project',
-//   appId: '1:123:web:abc',
-// };
+// These values are meant to be public: data is protected by the security
+// rules in firestore.rules, not by hiding these. Set-up steps: LOGIN-SETUP.md.
+export const firebaseConfig = {
+  apiKey: 'AIzaSyBKjbrxyvJL5tBbFM0rqn-XwPy4HiDMHaI',
+  authDomain: 'salem-94503.firebaseapp.com',
+  projectId: 'salem-94503',
+  storageBucket: 'salem-94503.firebasestorage.app',
+  messagingSenderId: '513963175436',
+  appId: '1:513963175436:web:e0d28471dc27ea01fc8829',
+};
