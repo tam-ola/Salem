@@ -24,10 +24,16 @@ function emailForm({ email = '', busy, error, label, onSubmit }) {
   return form;
 }
 
-export function accountCard({ configured, user, status, sentTo, busy, error, onSend, onSignOut }) {
-  const card = el('section', { class: 'card' }, el('span', { class: 'eyebrow' }, 'Your account'));
+export function accountCard({ configured, ready, loading, failed, user, status, sentTo, busy, error, onSend, onSignOut }) {
+  const card = el('section', { class: 'card account-card' }, el('span', { class: 'eyebrow' }, 'Your account'));
   if (!configured) {
     card.append(el('p', { class: 'muted small' }, 'Accounts are not switched on for this site yet, so progress is saved in this browser only.'));
+    return card;
+  }
+  if (!ready) {
+    card.append(el('p', { class: 'muted small' }, loading || !failed
+      ? 'Connecting to accounts…'
+      : 'Accounts could not load, so progress is being saved in this browser for now. Check your connection, or turn off any ad or tracker blocker for this site, then reload the page.'));
     return card;
   }
   if (user) {
